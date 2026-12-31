@@ -1,0 +1,16 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+contracts/.env
+contracts/.env.*
+!contracts/.env.example
+*.pem
+*.key
+*private_key*
+
+# Foundry build & broadcast artifacts
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+broadcast/

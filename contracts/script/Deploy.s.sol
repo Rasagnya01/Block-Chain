@@ -7,10 +7,10 @@ import {BatchRegistry} from "../src/BatchRegistry.sol";
 import {CustodyAttestor} from "../src/CustodyAttestor.sol";
 import {EscrowSlashVault} from "../src/EscrowSlashVault.sol";
 
-/// @title DeployProofBin
+/// @title Deploy
 /// @notice Deploys all 4 ProofBin contracts, wires protocol roles, funds demo collateral bonds,
 ///         and writes deployed addresses to `contracts/deployments/base-sepolia.json`.
-contract DeployProofBin is Script {
+contract Deploy is Script {
     uint256 public constant DEMO_SELLER_BOND = 2_000 * 10 ** 6; // 2,000 USDC
     uint256 public constant DEMO_WAREHOUSE_BOND = 5_000 * 10 ** 6; // 5,000 USDC
 
@@ -61,6 +61,9 @@ contract DeployProofBin is Script {
         // 4. Write deployments/base-sepolia.json
         string memory key = "deployment";
         vm.serializeUint(key, "chainId", block.chainid);
+        vm.serializeString(key, "network", "base-sepolia");
+        vm.serializeUint(key, "blockNumber", block.number);
+        vm.serializeUint(key, "timestamp", block.timestamp);
         vm.serializeAddress(key, "deployer", deployer);
         vm.serializeAddress(key, "relayer", relayer);
         vm.serializeAddress(key, "MockUSDC", address(usdc));

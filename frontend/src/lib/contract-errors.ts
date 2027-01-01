@@ -240,6 +240,16 @@ const KNOWN_ERROR_NAMES = [
   "InvalidBatchParams",
   "InvalidAttestation",
   "EmptyEvidenceCid",
+  "ZeroAddress",
+  "ZeroAmount",
+  "InvalidThreshold",
+  "InvalidWarehouseSignature",
+  "ECDSAInvalidSignature",
+  "ECDSAInvalidSignatureLength",
+  "ECDSAInvalidSignatureS",
+  "FaucetLimitExceeded",
+  "ERC20InsufficientAllowance",
+  "ERC20InsufficientBalance",
   "DuplicateUnitIdCollision",
   "BinIsQuarantined",
   "OrderAlreadyExists",
@@ -249,7 +259,6 @@ const KNOWN_ERROR_NAMES = [
   "SellerIsFrozen",
   "InsufficientSellerBond",
   "InsufficientUnlockedBond",
-  "InvalidWarehouseSignature",
   "AlreadyVoted",
   "ReturnWindowNotElapsed",
   "ReturnWindowExpired",
@@ -257,34 +266,47 @@ const KNOWN_ERROR_NAMES = [
   "EnforcedPause",
   "ExpectedPause",
   "ReentrancyGuardReentrantCall",
-  "FaucetLimitExceeded",
-  "ERC20InsufficientAllowance",
-  "ERC20InsufficientBalance",
 ] as const;
 
-function extractRawRevertData(error: unknown): `0x${string}` | null {
-  if (!error || typeof error !== "object") return null;
+function extractAllRawRevertData(error: unknown): `0x${string}`[] {
+  if (!error || typeof error !== "object") return [];
 
+  const candidates: `0x${string}`[] = [];
+  const seenHex = new Set<string>();
   const visited = new Set<unknown>();
   const queue: unknown[] = [error];
+
+  const pushHex = (value: unknown) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (!/^0x[0-9a-fA-F]{8,}$/.test(trimmed)) return;
+    const lower = trimmed.toLowerCase();
+    if (seenHex.has(lower)) return;
+    seenHex.add(lower);
+    candidates.push(trimmed as `0x${string}`);
+  };
 
   while (queue.length > 0) {
     const current = queue.shift();
     if (!current || typeof current !== "object" || visited.has(current)) continue;
     visited.add(current);
 
-    const record = current as { data?: unknown; raw?: unknown; cause?: unknown; error?: unknown };
-    if (typeof record.data === "string" && /^0x[0-9a-fA-F]{8,}$/.test(record.data)) {
-      return record.data as `0x${string}`;
-    }
-    if (typeof record.raw === "string" && /^0x[0-9a-fA-F]{8,}$/.test(record.raw)) {
-      return record.raw as `0x${string}`;
+    const record = current as {
+      data?: unknown;
+      raw?: unknown;
+      cause?: unknown;
+      error?: unknown;
+    };
+    pushHex(record.data);
+    pushHex(record.raw);
+    if (record.data && typeof record.data === "object") {
+      queue.push(record.data);
     }
     if (record.cause) queue.push(record.cause);
     if (record.error) queue.push(record.error);
   }
 
-  return null;
+  return candidates;
 }
 
 function tryDecodeHexData(data: `0x${string}`): { errorName: string; args?: readonly unknown[] } | null {
@@ -318,9 +340,8 @@ export function classifyContractError(
     }
   }
 
-  // 2. Raw ABI-encoded revert bytes anywhere in the error chain
-  const rawData = extractRawRevertData(error);
-  if (rawData) {
+  // 2. Collect ALL candidate ABI-encoded hex strings and try decoding until one matches
+  for (const rawData of extractAllRawRevertData(error)) {
     const decoded = tryDecodeHexData(rawData);
     if (decoded) {
       const classified = classifyByName(decoded.errorName, decoded.args);

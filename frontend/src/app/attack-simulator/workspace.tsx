@@ -170,20 +170,23 @@ export default function AttackWorkspace() {
   }, [visibleTxs]);
 
   const rogueBondBefore = mode === "live" ? Number(demoState?.rogueBondBeforeUsdc ?? 500) : 500;
-  const parsedSlashedNum =
+  // CustodyAttestor.freezeBinAndSlash deducts `sellerSlash` (NOT `totalCompensation`,
+  // which may also include `whSlash` when binFraudCount >= warehouseSlashThreshold).
+  const parsedSellerSlashNum =
     slashMetrics.slashedUsdc !== null ? Number(slashMetrics.slashedUsdc) : null;
   const rogueBondAfter =
     mode === "live"
       ? demoState?.rogueBondAfterUsdc !== null && demoState?.rogueBondAfterUsdc !== undefined
         ? Number(demoState.rogueBondAfterUsdc)
-        : isQuarantined && parsedSlashedNum !== null
-          ? Math.max(0, rogueBondBefore - parsedSlashedNum)
+        : isQuarantined && parsedSellerSlashNum !== null
+          ? Math.max(0, rogueBondBefore - parsedSellerSlashNum)
           : rogueBondBefore
       : isQuarantined
         ? 480
         : 500;
   const bondPct = rogueBondBefore > 0 ? Math.max(0, Math.min(100, (rogueBondAfter / rogueBondBefore) * 100)) : 100;
 
+  const isReplayData = mode === "replay";
   const displaySlashed =
     mode === "live"
       ? slashMetrics.slashedUsdc ??
@@ -311,7 +314,7 @@ export default function AttackWorkspace() {
                 : "border-white/[0.08] text-slate-400 hover:text-slate-200"
             }`}
           >
-            Verified SeedDemo Replay (9 BaseScan Txs)
+            Demo Replay Data (9 SeedDemo BaseScan Txs)
           </button>
         </div>
 
@@ -502,6 +505,11 @@ export default function AttackWorkspace() {
                 <p className="mt-2 font-mono text-lg font-semibold text-white">
                   {rogueBondAfter} <span className="text-xs font-normal text-slate-400">/ {rogueBondBefore} USDC</span>
                 </p>
+                {isReplayData && (
+                  <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.12em] text-amber-300/80">
+                    Demo Replay Data (SeedDemo snapshot)
+                  </p>
+                )}
                 <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/[0.08]">
                   <div
                     className={`h-full transition-all duration-500 ${
@@ -581,7 +589,9 @@ export default function AttackWorkspace() {
                     ? `${displayRefund} USDC refunded${displayComp ? ` + ${displayComp} USDC slash comp` : ""}`
                     : "Cloned secret awaiting nullifier check"}
                 </p>
-                <p className="mt-1 font-mono text-[9px] text-slate-500">Auto-refund + Bin quarantine</p>
+                <p className="mt-1 font-mono text-[9px] text-slate-500">
+                  {isReplayData ? "Demo Replay Data · Auto-refund + Bin quarantine" : "Auto-refund + Bin quarantine"}
+                </p>
               </div>
             </div>
 

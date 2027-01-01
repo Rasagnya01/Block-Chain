@@ -58,8 +58,8 @@ function freshBytes32(label) {
 
 const ORDER_AMOUNT = 100n * 10n ** 6n; // 100 USDC
 const ROGUE_BOND = 50n * 10n ** 6n; // 50 USDC (>= 20% STANDARD bond for 100 USDC)
-const BUYER_FAUCET = 500n * 10n ** 6n; // 500 USDC
-const BUYER_ALLOWANCE = 500n * 10n ** 6n;
+const BUYER_FAUCET = 600n * 10n ** 6n; // 600 USDC (4 orders + 5% dispute bond)
+const BUYER_ALLOWANCE = 600n * 10n ** 6n;
 
 const results = [];
 
@@ -87,25 +87,44 @@ async function postJson(endpoint, payload) {
 }
 
 function extractRevertName(err, abi) {
-  const candidates = [
-    err?.cause?.data,
-    err?.data,
-    err?.walk?.((e) => typeof e?.data === "string" && e.data.startsWith("0x"))?.data,
-    err?.walk?.((e) => typeof e?.cause?.data === "string" && e.cause.data.startsWith("0x"))?.cause?.data,
-  ].filter(Boolean);
+  const candidates = [];
+  const seenHex = new Set();
+  const visited = new Set();
+  const queue = [err];
+
+  const pushHex = (value) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (!/^0x[0-9a-fA-F]{8,}$/.test(trimmed)) return;
+    const lower = trimmed.toLowerCase();
+    if (seenHex.has(lower)) return;
+    seenHex.add(lower);
+    candidates.push(trimmed);
+  };
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+    pushHex(current.data);
+    pushHex(current.raw);
+    if (current.data && typeof current.data === "object") queue.push(current.data);
+    if (current.cause) queue.push(current.cause);
+    if (current.error) queue.push(current.error);
+  }
 
   for (const raw of candidates) {
-    if (typeof raw === "string" && raw.startsWith("0x")) {
-      try {
-        const decoded = decodeErrorResult({ abi, data: raw });
+    try {
+      const decoded = decodeErrorResult({ abi, data: raw });
+      if (decoded.errorName) {
         return { errorName: decoded.errorName, rawData: raw };
-      } catch {
-        return { errorName: null, rawData: raw };
       }
+    } catch {
+      // Keep trying remaining candidate hex strings until one decodes cleanly.
     }
   }
   const msg = err?.shortMessage || err?.message || String(err);
-  return { errorName: msg, rawData: null };
+  return { errorName: msg, rawData: candidates[0] ?? null };
 }
 
 async function run() {
@@ -124,13 +143,16 @@ async function run() {
 
   // Ephemeral distinct wallets (never printed or persisted)
   const roguePk = generatePrivateKey();
+  const rogueCfPk = generatePrivateKey();
   const buyerPk = generatePrivateKey();
   const arbiter2Pk = generatePrivateKey();
   const rogueAcct = privateKeyToAccount(roguePk);
+  const rogueCfAcct = privateKeyToAccount(rogueCfPk);
   const buyerAcct = privateKeyToAccount(buyerPk);
   const arbiter2Acct = privateKeyToAccount(arbiter2Pk);
 
   const rogueWc = createWalletClient({ account: rogueAcct, chain: baseSepolia, transport: http(RPC_URL) });
+  const rogueCfWc = createWalletClient({ account: rogueCfAcct, chain: baseSepolia, transport: http(RPC_URL) });
   const buyerWc = createWalletClient({ account: buyerAcct, chain: baseSepolia, transport: http(RPC_URL) });
   const arbiter2Wc = createWalletClient({ account: arbiter2Acct, chain: baseSepolia, transport: http(RPC_URL) });
 
@@ -155,13 +177,15 @@ async function run() {
   assert.equal(claimHealth.configured, true, "Local Next.js server must have RELAYER_PRIVATE_KEY configured.");
 
   // Fund ephemeral wallets minimally based on live Base Sepolia gas price
-  const buyerStipend = parseEther("0.0000075");
+  const buyerStipend = parseEther("0.000010");
   const rogueStipend = parseEther("0.0000022");
+  const rogueCfStipend = parseEther("0.0000022");
   const arbiter2Stipend = parseEther("0.0000018");
 
   for (const [label, to, value] of [
     ["buyer", buyerAcct.address, buyerStipend],
     ["rogue", rogueAcct.address, rogueStipend],
+    ["rogueCf", rogueCfAcct.address, rogueCfStipend],
     ["arbiter2", arbiter2Acct.address, arbiter2Stipend],
   ]) {
     const h = await relayerWc.sendTransaction({ to, value, account: relayerAcct });
@@ -169,16 +193,21 @@ async function run() {
     console.log(`  funded ${label} with ${formatEther(value)} ETH (tx ${h})`);
   }
 
-  // Grant ARBITER_ROLE to ephemeral arbiter2 for 2-of-3 quorum
+  // Grant ARBITER_ROLE to ephemeral arbiter2 for 2-of-3 quorum (always revoked in finally)
   const arbiterRole = keccak256(toBytes("ARBITER_ROLE"));
-  const grantArbHash = await relayerWc.writeContract({
-    address: CONTRACTS.EscrowSlashVault.address,
-    abi: CONTRACTS.EscrowSlashVault.abi,
-    functionName: "grantRole",
-    args: [arbiterRole, arbiter2Acct.address],
-  });
-  await waitTx(publicClient, grantArbHash);
-  console.log(`  granted ARBITER_ROLE to arbiter2 (tx ${grantArbHash})`);
+  let arbiter2Granted = false;
+  let arbiter2RevokeTx = null;
+
+  try {
+    const grantArbHash = await relayerWc.writeContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "grantRole",
+      args: [arbiterRole, arbiter2Acct.address],
+    });
+    await waitTx(publicClient, grantArbHash);
+    arbiter2Granted = true;
+    console.log(`  granted ARBITER_ROLE to arbiter2 (tx ${grantArbHash})`);
 
   // Fresh unique IDs per run
   const batchId = freshBytes32("E2E-BATCH");
@@ -434,10 +463,11 @@ async function run() {
 
   // ---------------------------------------------------------------------------
   // STEP 6b — Counterfeit Claim Path on POST /api/relay-claim
-  // (a) Malformed proof -> HTTP 400 (no state change)
-  // (b) Invalid Merkle proof on settled orderGenuine -> HTTP 500 revert (no state change)
-  // (c) Wrong secret on non-existent order -> HTTP 500 revert (no state change)
-  // (d) Live COUNTERFEIT_DETECTED on a fresh LOCKED order (ephemeral rogue seller)
+  // (a) Malformed proof/secret -> HTTP 400 INVALID_ARGUMENT (no state change)
+  // (b) Invalid Merkle proof on settled orderGenuine -> HTTP 409 InvalidOrderStatus (no state change)
+  // (c) Wrong secret on non-existent order -> HTTP 400 InvalidOrderStatus (no state change)
+  // (d) Wrong secret simulated on fresh LOCKED orderCounterfeit -> confirms non-revert return path
+  // (e) Live COUNTERFEIT_DETECTED via invalid Merkle proof on fresh LOCKED orderCounterfeit
   // ---------------------------------------------------------------------------
   const orderGenBeforeBad = await publicClient.readContract({
     address: CONTRACTS.EscrowSlashVault.address,
@@ -453,6 +483,7 @@ async function run() {
     proof: ["0xbad"],
   });
   assert.equal(badMalformedRes.httpStatus, 400, JSON.stringify(badMalformedRes.data));
+  assert.equal(badMalformedRes.data.errorName, "INVALID_ARGUMENT", JSON.stringify(badMalformedRes.data));
 
   const badInvalidProofSettledRes = await postJson("/api/relay-claim", {
     orderId: orderGenuine,
@@ -461,7 +492,8 @@ async function run() {
     secret: secretGenuine,
     proof: [freshBytes32("E2E-FAKE-PROOF")],
   });
-  assert.equal(badInvalidProofSettledRes.httpStatus, 500, JSON.stringify(badInvalidProofSettledRes.data));
+  assert.equal(badInvalidProofSettledRes.httpStatus, 409, JSON.stringify(badInvalidProofSettledRes.data));
+  assert.equal(badInvalidProofSettledRes.data.errorName, "InvalidOrderStatus", JSON.stringify(badInvalidProofSettledRes.data));
 
   const fakeOrderId = freshBytes32("E2E-MISSING-ORDER");
   const badWrongSecretMissingRes = await postJson("/api/relay-claim", {
@@ -471,7 +503,8 @@ async function run() {
     secret: freshBytes32("E2E-WRONG-SECRET"),
     proof: tree.proofs[0],
   });
-  assert.equal(badWrongSecretMissingRes.httpStatus, 500, JSON.stringify(badWrongSecretMissingRes.data));
+  assert.equal(badWrongSecretMissingRes.httpStatus, 400, JSON.stringify(badWrongSecretMissingRes.data));
+  assert.equal(badWrongSecretMissingRes.data.errorName, "InvalidOrderStatus", JSON.stringify(badWrongSecretMissingRes.data));
 
   const orderGenAfterBad = await publicClient.readContract({
     address: CONTRACTS.EscrowSlashVault.address,
@@ -480,8 +513,112 @@ async function run() {
     args: [orderGenuine],
   });
   assert.equal(Number(orderGenBeforeBad.status), Number(orderGenAfterBad.status));
-  recordStep("6b. Counterfeit HTTP Error Paths (no state change)", "PASS", {
-    note: `malformed=${badMalformedRes.httpStatus}, invalidProofOnSettled=${badInvalidProofSettledRes.httpStatus}, wrongSecretOnMissing=${badWrongSecretMissingRes.httpStatus}`,
+
+  // Fresh LOCKED counterfeit order using separate ephemeral rogueCfAcct (keeps relayer TRUSTED)
+  const unitCounterfeit = freshBytes32("E2E-UNIT-COUNTERFEIT");
+  const binIdCounterfeit = freshBytes32("E2E-BIN-COUNTERFEIT");
+  const orderCounterfeit = freshBytes32("E2E-ORDER-COUNTERFEIT");
+
+  await waitTx(
+    publicClient,
+    await rogueCfWc.writeContract({
+      address: CONTRACTS.MockUSDC.address,
+      abi: CONTRACTS.MockUSDC.abi,
+      functionName: "faucet",
+      args: [50n * 10n ** 6n],
+    }),
+  );
+  await waitTx(
+    publicClient,
+    await rogueCfWc.writeContract({
+      address: CONTRACTS.MockUSDC.address,
+      abi: CONTRACTS.MockUSDC.abi,
+      functionName: "approve",
+      args: [CONTRACTS.CustodyAttestor.address, 25n * 10n ** 6n],
+    }),
+  );
+  await waitTx(
+    publicClient,
+    await rogueCfWc.writeContract({
+      address: CONTRACTS.CustodyAttestor.address,
+      abi: CONTRACTS.CustodyAttestor.abi,
+      functionName: "depositSellerBond",
+      args: [25n * 10n ** 6n],
+    }),
+  );
+
+  const attCounterfeit = {
+    unitId: unitCounterfeit,
+    batchId,
+    seller: rogueCfAcct.address,
+    warehouseId,
+    binId: binIdCounterfeit,
+    timestamp: nowTs,
+  };
+  const sigCounterfeit = (await signIntakeWithPrivateKey(relayerPk, attCounterfeit)).signature;
+  await waitTx(
+    publicClient,
+    await relayerWc.writeContract({
+      address: CONTRACTS.CustodyAttestor.address,
+      abi: CONTRACTS.CustodyAttestor.abi,
+      functionName: "recordIntake",
+      args: [attCounterfeit, sigCounterfeit],
+    }),
+  );
+  await waitTx(
+    publicClient,
+    await buyerWc.writeContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "createOrder",
+      args: [orderCounterfeit, unitCounterfeit, rogueCfAcct.address, ORDER_AMOUNT],
+    }),
+  );
+
+  // Confirm wrong secret on a real LOCKED order does NOT revert (returns COUNTERFEIT_DETECTED)
+  await publicClient.simulateContract({
+    address: CONTRACTS.EscrowSlashVault.address,
+    abi: CONTRACTS.EscrowSlashVault.abi,
+    functionName: "confirmDeliveryWithScan",
+    args: [orderCounterfeit, batchId, freshBytes32("E2E-WRONG-SECRETHASH"), tree.proofs[0]],
+    account: relayerAcct.address,
+  });
+
+  // Broadcast live invalid Merkle proof against LOCKED orderCounterfeit via POST /api/relay-claim
+  const claimCounterfeitRes = await postJson("/api/relay-claim", {
+    orderId: orderCounterfeit,
+    batchId,
+    unitId: unitCounterfeit,
+    secret: freshBytes32("E2E-FAKE-SECRET"),
+    proof: [freshBytes32("E2E-INVALID-PROOF")],
+  });
+  assert.equal(claimCounterfeitRes.httpStatus, 200, JSON.stringify(claimCounterfeitRes.data));
+  assert.equal(claimCounterfeitRes.data.status, "COUNTERFEIT_DETECTED", JSON.stringify(claimCounterfeitRes.data));
+  const cfEventNames = claimCounterfeitRes.data.events.map((e) => e.eventName);
+  assert.ok(cfEventNames.includes("CounterfeitDetected"));
+  assert.ok(cfEventNames.includes("BinQuarantined"));
+  assert.ok(cfEventNames.includes("SellerSlashed"));
+  const cfOrderAfter = await publicClient.readContract({
+    address: CONTRACTS.EscrowSlashVault.address,
+    abi: CONTRACTS.EscrowSlashVault.abi,
+    functionName: "getOrder",
+    args: [orderCounterfeit],
+  });
+  const cfBinAfter = await publicClient.readContract({
+    address: CONTRACTS.CustodyAttestor.address,
+    abi: CONTRACTS.CustodyAttestor.abi,
+    functionName: "binStatus",
+    args: [binIdCounterfeit],
+  });
+  assert.equal(Number(cfOrderAfter.status), 4, "orderCounterfeit must be REFUNDED_SLASHED (4)");
+  assert.equal(Number(cfBinAfter), 1, "binIdCounterfeit must be QUARANTINED (1)");
+
+  recordStep("6b. Counterfeit Claim Paths via POST /api/relay-claim", "PASS", {
+    txHash: claimCounterfeitRes.data.txHash,
+    url: claimCounterfeitRes.data.basescanUrl,
+    blockNumber: claimCounterfeitRes.data.blockNumber,
+    gasUsed: claimCounterfeitRes.data.gasUsed,
+    note: `malformed=${badMalformedRes.httpStatus}/${badMalformedRes.data.errorName}, settled=${badInvalidProofSettledRes.httpStatus}/${badInvalidProofSettledRes.data.errorName}, missing=${badWrongSecretMissingRes.httpStatus}/${badWrongSecretMissingRes.data.errorName}, wrongSecretLockedSim=non-revert, liveCounterfeit=${claimCounterfeitRes.data.status}`,
   });
 
   // ---------------------------------------------------------------------------
@@ -790,23 +927,46 @@ async function run() {
           batchId,
           warehouseId,
           binIdFresh,
+          binIdCounterfeit,
           binIdDispute,
           unitGenuine,
           unitClone,
+          unitCounterfeit,
           unitDispute,
           unitExtra,
           orderGenuine,
           orderClone,
+          orderCounterfeit,
           orderDispute,
         },
         results,
         withdrawalAudit,
+        arbiter2RevokeTx,
         relayerEthRemaining: formatEther(await publicClient.getBalance({ address: relayerAcct.address })),
       },
       null,
       2,
     ),
   );
+  } finally {
+    if (arbiter2Granted) {
+      arbiter2RevokeTx = await relayerWc.writeContract({
+        address: CONTRACTS.EscrowSlashVault.address,
+        abi: CONTRACTS.EscrowSlashVault.abi,
+        functionName: "revokeRole",
+        args: [arbiterRole, arbiter2Acct.address],
+      });
+      await waitTx(publicClient, arbiter2RevokeTx);
+      const stillHasRole = await publicClient.readContract({
+        address: CONTRACTS.EscrowSlashVault.address,
+        abi: CONTRACTS.EscrowSlashVault.abi,
+        functionName: "hasRole",
+        args: [arbiterRole, arbiter2Acct.address],
+      });
+      assert.equal(stillHasRole, false, "ARBITER_ROLE must be revoked from ephemeral arbiter2");
+      console.log(`  revoked ARBITER_ROLE from arbiter2 (tx ${arbiter2RevokeTx}, hasRole=false)`);
+    }
+  }
 }
 
 run().catch((err) => {

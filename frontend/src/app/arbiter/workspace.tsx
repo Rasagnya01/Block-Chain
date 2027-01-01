@@ -304,11 +304,16 @@ export default function ArbiterWorkspace() {
     }
   };
 
-  const handleLoadDisputeOrder = async (targetId: string) => {
+  const handleLoadDisputeOrder = async (
+    targetId: string,
+    options?: { preserveTxResult?: boolean },
+  ) => {
     setCheckingDisputeOrder(true);
     setDisputeError("");
     setDisputeHint("");
-    setDisputeTxResult(null);
+    if (!options?.preserveTxResult) {
+      setDisputeTxResult(null);
+    }
     try {
       const normalized = normalizeBytes32Input(targetId.trim(), "Order ID");
       const info = await contractReads.getOrder(normalized);
@@ -372,7 +377,7 @@ export default function ArbiterWorkspace() {
         url: `https://sepolia.basescan.org/tx/${txHash}`,
         gasUsed: receipt ? receipt.gasUsed.toString() : "confirmed",
       });
-      await handleLoadDisputeOrder(disputeOrder.orderId);
+      await handleLoadDisputeOrder(disputeOrder.orderId, { preserveTxResult: true });
     } catch (cause) {
       const classified = classifyContractError(cause);
       setDisputeError(classified.error);
@@ -426,7 +431,7 @@ export default function ArbiterWorkspace() {
       });
       setOrderInput(disputeOrder.orderId);
       await loadDispute(disputeOrder.orderId);
-      await handleLoadDisputeOrder(disputeOrder.orderId);
+      await handleLoadDisputeOrder(disputeOrder.orderId, { preserveTxResult: true });
       await refreshWithdrawals();
     } catch (cause) {
       const classified = classifyContractError(cause);

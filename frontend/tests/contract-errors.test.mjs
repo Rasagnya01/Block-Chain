@@ -3,6 +3,13 @@ import test from "node:test";
 import { ContractFunctionRevertedError, encodeErrorResult } from "viem";
 import { classifyContractError } from "../src/lib/contract-errors.ts";
 import { CONTRACTS } from "../src/lib/contracts.ts";
+import {
+  assertBodyWithinLimit,
+  MAX_PROOF_LENGTH,
+  MAX_RELAY_CLAIM_BODY_BYTES,
+  parseProofField,
+  verifyOptionalUnitIdMatchesOrder,
+} from "../src/lib/relay-claim-validation.ts";
 
 const bytes32 = (n) => `0x${BigInt(n).toString(16).padStart(64, "0")}`;
 
@@ -20,7 +27,7 @@ test("classifies InvalidOrderStatus(1, 0) as HTTP 400 (order not found)", () => 
   assert.ok(res.hint.length > 10);
 });
 
-test("classifies InvalidOrderStatus(1, 3) and (1, 4) as HTTP 409 state conflicts", () => {
+test("classifies InvalidOrderStatus(1, 3), (1, 4), and (1, 5) as HTTP 409 state conflicts", () => {
   for (const [actual, expectedLabel] of [
     [3, /COMPLETED \(3\)/],
     [4, /REFUNDED_SLASHED \(4\)/],
@@ -94,9 +101,45 @@ test("decodes Viem ContractFunctionRevertedError via error.walk()", () => {
   assert.match(res.hint, /distinct ARBITER_ROLE/);
 });
 
-test("supports message-name fallback and preserves HTTP 500 for unexpected RPC failures", () => {
-  assert.equal(classifyContractError(new Error("reverted: OrderNotFound")).httpStatus, 400);
-  assert.equal(classifyContractError(new Error("reverted: NotBuyerOrRelayer")).httpStatus, 400);
+test("skips malformed/unrelated hex candidates and decodes later valid revert selector", () => {
+  const realSelector = encodeErrorResult({
+    abi: CONTRACTS.CustodyAttestor.abi,
+    errorName: "BinIsQuarantined",
+    args: [bytes32(402)],
+  });
+
+  const nested = {
+    data: "0xdeadbeef00000000", // valid hex shape, unknown selector
+    raw: "0x12345678", // unrelated selector
+    cause: {
+      data: "0xnothex",
+      error: {
+        data: realSelector,
+      },
+    },
+  };
+
+  const res = classifyContractError(nested);
+  assert.equal(res.httpStatus, 409);
+  assert.equal(res.errorName, "BinIsQuarantined");
+});
+
+test("message-name fallback covers all newly synced KNOWN_ERROR_NAMES and preserves 500 for RPC errors", () => {
+  const expected400 = [
+    "OrderNotFound",
+    "NotBuyerOrRelayer",
+    "ZeroAddress",
+    "ZeroAmount",
+    "InvalidThreshold",
+    "ECDSAInvalidSignature",
+    "ECDSAInvalidSignatureLength",
+    "ECDSAInvalidSignatureS",
+  ];
+  for (const name of expected400) {
+    const res = classifyContractError(new Error(`execution reverted: ${name}`));
+    assert.equal(res.httpStatus, 400, `Expected 400 for ${name}`);
+    assert.equal(res.errorName, name);
+  }
 
   const rpcErr = classifyContractError(new Error("ETIMEDOUT connecting to RPC"), (e) =>
     e instanceof Error ? e.message : "err",
@@ -104,4 +147,28 @@ test("supports message-name fallback and preserves HTTP 500 for unexpected RPC f
   assert.equal(rpcErr.httpStatus, 500);
   assert.equal(rpcErr.errorName, null);
   assert.equal(rpcErr.error, "ETIMEDOUT connecting to RPC");
+});
+
+test("relay-claim validation enforces max proof length, body size limit, and unitId match", () => {
+  const okProof = Array.from({ length: MAX_PROOF_LENGTH }, (_, i) => bytes32(i + 1));
+  assert.equal(parseProofField(okProof).length, MAX_PROOF_LENGTH);
+
+  const tooLongProof = Array.from({ length: MAX_PROOF_LENGTH + 1 }, (_, i) => bytes32(i + 1));
+  assert.throws(() => parseProofField(tooLongProof), /exceeds maximum length/);
+
+  assert.doesNotThrow(() => assertBodyWithinLimit("{}", "2"));
+  assert.throws(
+    () => assertBodyWithinLimit("a".repeat(MAX_RELAY_CLAIM_BODY_BYTES + 1)),
+    /maximum allowed size/,
+  );
+  assert.throws(
+    () => assertBodyWithinLimit("{}", String(MAX_RELAY_CLAIM_BODY_BYTES + 10)),
+    /maximum allowed size/,
+  );
+
+  assert.equal(verifyOptionalUnitIdMatchesOrder(null, bytes32(5)).ok, true);
+  assert.equal(verifyOptionalUnitIdMatchesOrder(bytes32(5), bytes32(5)).ok, true);
+  const mismatch = verifyOptionalUnitIdMatchesOrder(bytes32(6), bytes32(5));
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.errorName, "UNIT_ID_MISMATCH");
 });

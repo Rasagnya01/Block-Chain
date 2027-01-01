@@ -1,0 +1,20 @@
+# Compiler files
+cache/
+out/
+
+# Commonly ignored directories
+.logs/
+.ignore/
+
+# Broadcast logs
+broadcast/
+
+# Docs
+docs/
+
+# Dotenv & key files
+.env
+.env.*
+!.env.example
+*.pem
+*.key

@@ -1,150 +1,356 @@
 "use client";
 
-import { useState } from "react";
-import { FileText, Scale, ShieldAlert } from "lucide-react";
-import { DemoLabel, DemoWarning, PageHeading, Panel, StatusBadge } from "@/components/ui";
+import { useState, type FormEvent } from "react";
+import {
+  ExternalLink,
+  FileText,
+  Loader2,
+  Scale,
+  Search,
+  UploadCloud,
+} from "lucide-react";
+import { formatUnits, type Hex } from "viem";
+import { useAccount, usePublicClient, useWriteContract } from "wagmi";
+import { Button, PageHeading, Panel, StatusBadge } from "@/components/ui";
 import { ContractLookupPanel } from "@/components/contract-lookup";
+import { BASE_SEPOLIA_CHAIN_ID, normalizeBytes32Input } from "@/lib/chain-config";
+import { contractReads, type DisputeInfo, type OrderInfo } from "@/lib/contract-reads";
+import { CONTRACTS } from "@/lib/contracts";
+import { pinEvidenceToIpfs } from "@/lib/ipfs";
 
-const disputes = [
-  ["ARB-1108", "Duplicate scan", "WH-BIN-041", "Buyer claim", "Evidence added"],
-  ["ARB-1096", "Custody mismatch", "HYD-WH-02", "Seller appeal", "Under review"],
-  ["ARB-1081", "Counterfeit dispute", "WH-BIN-027", "Buyer claim", "Voting open"],
+const ORDER_STATUS_LABELS = [
+  "NONE",
+  "LOCKED",
+  "VERIFIED_IN_WINDOW",
+  "COMPLETED",
+  "REFUNDED_SLASHED",
+  "DISPUTED",
+  "RESOLVED",
 ];
 
-const evidenceGroups = [
-  { title: "Buyer evidence", items: ["Repeat scan event", "Package condition photos"] },
-  { title: "Seller evidence", items: ["Warehouse intake attestation", "Dispatch record"] },
-];
+function ipfsGatewayLink(cid: string): string {
+  const clean = cid.replace(/^ipfs:\/\//, "");
+  return `https://ipfs.io/ipfs/${clean}`;
+}
 
 export default function ArbiterWorkspace() {
-  const [selected, setSelected] = useState(0);
-  const [vote, setVote] = useState<"buyer" | "seller" | null>(null);
+  const { address, chainId, isConnected } = useAccount();
+  const publicClient = usePublicClient();
+  const { writeContractAsync } = useWriteContract();
+
+  const [orderInput, setOrderInput] = useState("");
+  const [loadedOrderId, setLoadedOrderId] = useState<Hex | null>(null);
+  const [order, setOrder] = useState<OrderInfo | null>(null);
+  const [dispute, setDispute] = useState<DisputeInfo | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [voting, setVoting] = useState<"buyer" | "seller" | null>(null);
+  const [useRelayer, setUseRelayer] = useState(false);
+  const [error, setError] = useState("");
+  const [txResult, setTxResult] = useState<{ txHash: string; url: string; gasUsed: string } | null>(null);
+
+  const [evidenceText, setEvidenceText] = useState("");
+  const [pinnedPreview, setPinnedPreview] = useState<{ cid: string; uri: string; mode: string } | null>(null);
+
+  const loadDispute = async (targetId: string) => {
+    setLoading(true);
+    setError("");
+    setTxResult(null);
+    try {
+      const normalized = normalizeBytes32Input(targetId.trim(), "Order ID");
+      const [orderData, disputeData] = await Promise.all([
+        contractReads.getOrder(normalized),
+        contractReads.getDispute(normalized),
+      ]);
+      if (orderData.createdAt === BigInt(0)) {
+        throw new Error("No order found on Base Sepolia for that orderId.");
+      }
+      setLoadedOrderId(normalized);
+      setOrder(orderData);
+      setDispute(disputeData);
+    } catch (cause) {
+      setOrder(null);
+      setDispute(null);
+      setLoadedOrderId(null);
+      setError(cause instanceof Error ? cause.message : "Failed to read order dispute.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLoadSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void loadDispute(orderInput);
+  };
+
+  const castVote = async (favorBuyer: boolean) => {
+    if (!loadedOrderId) return;
+    setVoting(favorBuyer ? "buyer" : "seller");
+    setError("");
+    setTxResult(null);
+    try {
+      if (useRelayer || !isConnected || !address) {
+        const res = await fetch("/api/arbiter-vote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderId: loadedOrderId, favorBuyer }),
+        });
+        const data = (await res.json()) as {
+          ok: boolean;
+          error?: string;
+          txHash?: string;
+          basescanUrl?: string;
+          gasUsed?: string;
+        };
+        if (!res.ok || !data.ok || !data.txHash) {
+          throw new Error(data.error || "Relayer arbiter vote failed.");
+        }
+        setTxResult({
+          txHash: data.txHash,
+          url: data.basescanUrl ?? `https://sepolia.basescan.org/tx/${data.txHash}`,
+          gasUsed: data.gasUsed ?? "0",
+        });
+      } else {
+        if (chainId !== BASE_SEPOLIA_CHAIN_ID) {
+          throw new Error("Switch your wallet to Base Sepolia (chain ID 84532) before voting.");
+        }
+        const txHash = await writeContractAsync({
+          address: CONTRACTS.EscrowSlashVault.address,
+          abi: CONTRACTS.EscrowSlashVault.abi,
+          functionName: "voteOnDispute",
+          args: [loadedOrderId, favorBuyer],
+        });
+        const receipt = publicClient
+          ? await publicClient.waitForTransactionReceipt({ hash: txHash })
+          : null;
+        setTxResult({
+          txHash,
+          url: `https://sepolia.basescan.org/tx/${txHash}`,
+          gasUsed: receipt ? receipt.gasUsed.toString() : "confirmed",
+        });
+      }
+      await loadDispute(loadedOrderId);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Vote transaction failed.");
+    } finally {
+      setVoting(null);
+    }
+  };
+
+  const handlePinPreview = async () => {
+    setError("");
+    try {
+      const res = await pinEvidenceToIpfs({
+        name: "unboxing-damage-evidence.txt",
+        content: evidenceText.trim() || "ProofBin sample unboxing damage report",
+      });
+      setPinnedPreview({ cid: res.cid, uri: res.uri, mode: res.mode });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not generate evidence CID.");
+    }
+  };
 
   return (
     <>
       <PageHeading
-        eyebrow="Dispute resolution"
+        eyebrow="2-of-3 Physical-Damage Arbitration"
         title="Arbiter console"
-        description="Review illustrative evidence and preview buyer-versus-seller voting."
-        action={<DemoLabel>Votes are not submitted</DemoLabel>}
+        description="Inspect live disputed orders, review IPFS unboxing evidence CIDs, and cast on-chain voteOnDispute(orderId, favorBuyer) votes on Base Sepolia."
+        action={
+          <StatusBadge
+            status={isConnected && chainId === BASE_SEPOLIA_CHAIN_ID && !useRelayer ? "Wallet Arbiter" : "Relayer Demo Mode"}
+            tone="cyan"
+          />
+        }
       />
 
-        <DemoWarning className="mb-5">
-          Cases, evidence references, and vote controls are illustrative. Votes are held in component state and no contract transaction is submitted.
-        </DemoWarning>
+      <div className="mb-5">
+        <ContractLookupPanel
+          kind="dispute"
+          subtitle="Read-only lookup for any order's dispute state directly from EscrowSlashVault."
+        />
+      </div>
 
-        <div className="mb-5">
-          <ContractLookupPanel
-            kind="dispute"
-            subtitle="Inspect an actual on-chain dispute by entering its existing order ID."
-          />
-        </div>
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
+        <Panel
+          title="Active Dispute Voting (EscrowSlashVault)"
+          subtitle="Resolves automatically at 2-of-3 quorum votes"
+          action={
+            <label className="flex items-center gap-2 text-[11px] text-slate-400">
+              <input
+                type="checkbox"
+                checked={useRelayer}
+                onChange={(e) => setUseRelayer(e.target.checked)}
+                className="accent-cyan-400"
+              />
+              Use Relayer Demo Mode
+            </label>
+          }
+        >
+          <div className="space-y-4 p-5">
+            <form onSubmit={handleLoadSubmit} className="flex flex-col gap-2 sm:flex-row">
+              <input
+                value={orderInput}
+                onChange={(e) => setOrderInput(e.target.value)}
+                placeholder="Disputed Order ID (0x... 32 bytes)"
+                spellCheck={false}
+                className="h-10 min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#071016] px-3 font-mono text-[11px] text-slate-200 outline-none focus:border-cyan-400/40"
+              />
+              <Button type="submit" disabled={loading}>
+                {loading ? (
+                  <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                ) : (
+                  <Search aria-hidden="true" className="size-3.5" />
+                )}
+                Load Dispute
+              </Button>
+            </form>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(300px,.72fr)_minmax(0,1.28fr)]">
-        <Panel title="Dispute list" subtitle="Illustrative cases">
-          <div className="p-3">
-            {disputes.map(([id, type, location, claimant, state], index) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setSelected(index);
-                  setVote(null);
-                }}
-                className={`mb-2 w-full rounded-lg border p-3 text-left transition last:mb-0 ${
-                  selected === index ? "border-cyan-400/20 bg-cyan-400/[0.06]" : "border-white/[0.06] bg-white/[0.015] hover:bg-white/[0.03]"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[11px] text-slate-300">{id}</span>
-                  <StatusBadge status={state} tone={state === "Voting open" ? "cyan" : state === "Under review" ? "amber" : "green"} />
+            {error && (
+              <div role="alert" className="rounded-lg border border-red-400/20 bg-red-400/[0.06] px-3 py-2.5 text-xs text-red-200">
+                {error}
+              </div>
+            )}
+
+            {txResult && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.05] px-3 py-2.5 text-xs text-emerald-200">
+                <span>Vote confirmed ({txResult.gasUsed} gas)</span>
+                <a
+                  href={txResult.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] underline"
+                >
+                  View on BaseScan
+                  <ExternalLink aria-hidden="true" className="size-3" />
+                </a>
+              </div>
+            )}
+
+            {order && dispute ? (
+              <div className="space-y-4 rounded-xl border border-white/[0.08] bg-[#071016] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-slate-300">{loadedOrderId}</span>
+                  <StatusBadge
+                    status={ORDER_STATUS_LABELS[order.status] ?? `STATUS ${order.status}`}
+                    tone={order.status === 5 ? "amber" : order.status === 6 ? "green" : "cyan"}
+                  />
                 </div>
-                <p className="mt-2 text-xs font-medium text-slate-300">{type}</p>
-                <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
-                  <span>{location}</span>
-                  <span>{claimant}</span>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-slate-500">Order Escrow / Bond</p>
+                    <p className="mt-1 font-mono text-sm text-white">
+                      {formatUnits(order.amount, 6)} USDC order
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] text-slate-400">
+                      Reserve: {formatUnits(order.reserveAmount, 6)} USDC · 5% Bond: {formatUnits(dispute.antiGriefingBond, 6)} USDC
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+                    <p className="flex items-center gap-1.5 text-[10px] uppercase tracking-[0.12em] text-slate-500">
+                      <FileText aria-hidden="true" className="size-3 text-cyan-300" />
+                      IPFS Evidence CID
+                    </p>
+                    {dispute.ipfsEvidenceCid ? (
+                      <a
+                        href={ipfsGatewayLink(dispute.ipfsEvidenceCid)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-flex items-center gap-1 break-all font-mono text-[11px] text-cyan-200 underline"
+                      >
+                        {dispute.ipfsEvidenceCid}
+                        <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <p className="mt-1 text-xs text-slate-500">No active dispute evidence submitted.</p>
+                    )}
+                  </div>
                 </div>
-              </button>
-            ))}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-lg border border-cyan-400/15 bg-cyan-400/[0.04] p-3">
+                    <p className="text-[10px] text-cyan-200">Votes Favor Buyer</p>
+                    <p className="mt-1 font-mono text-2xl font-semibold text-white">
+                      {dispute.votesForBuyer} <span className="text-xs text-slate-400">/ 2 quorum</span>
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-amber-400/15 bg-amber-400/[0.04] p-3">
+                    <p className="text-[10px] text-amber-200">Votes Favor Seller</p>
+                    <p className="mt-1 font-mono text-2xl font-semibold text-white">
+                      {dispute.votesForSeller} <span className="text-xs text-slate-400">/ 2 quorum</span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Button
+                    type="button"
+                    disabled={order.status !== 5 || dispute.resolved || voting !== null}
+                    onClick={() => void castVote(true)}
+                  >
+                    {voting === "buyer" ? (
+                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                    ) : (
+                      <Scale aria-hidden="true" className="size-3.5" />
+                    )}
+                    Vote Favor Buyer
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={order.status !== 5 || dispute.resolved || voting !== null}
+                    onClick={() => void castVote(false)}
+                  >
+                    {voting === "seller" ? (
+                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                    ) : (
+                      <Scale aria-hidden="true" className="size-3.5" />
+                    )}
+                    Vote Favor Seller
+                  </Button>
+                </div>
+
+                {dispute.resolved && (
+                  <p className="text-xs font-medium text-emerald-200">
+                    Resolved in favor of: {dispute.favorBuyer ? "Buyer (refunded reserve + anti-griefing bond)" : "Seller (receives reserve + forfeited 5% bond)"}.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="rounded-lg border border-dashed border-white/[0.08] px-4 py-8 text-center text-xs text-slate-500">
+                Enter an on-chain Order ID above to load its escrow amounts, IPFS evidence CID, and 2-of-3 arbiter vote tally.
+              </p>
+            )}
           </div>
         </Panel>
 
-        <Panel title={`Case ${disputes[selected][0]}`} subtitle="Evidence and resolution preview">
-          <div className="p-5">
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-4">
-                <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-                  <FileText className="size-3.5 text-cyan-300" />
-                  Buyer and seller evidence
-                </div>
-                <div className="mt-3 space-y-3">
-                  {evidenceGroups.map((group) => (
-                    <div key={group.title}>
-                      <p className="mb-1.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-600">{group.title}</p>
-                      <ul className="space-y-1.5">
-                        {group.items.map((item) => (
-                          <li key={item} className="flex items-center justify-between gap-2 rounded-md border border-white/[0.05] px-3 py-2">
-                            <span className="text-[10px] text-slate-400">{item}</span>
-                            <DemoLabel>Sample</DemoLabel>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
+        <Panel
+          title="IPFS Evidence Hasher"
+          subtitle="Pinata JWT or deterministic SHA-256 CIDv1 fallback"
+        >
+          <div className="space-y-3 p-5">
+            <textarea
+              rows={4}
+              value={evidenceText}
+              onChange={(e) => setEvidenceText(e.target.value)}
+              placeholder="Paste unboxing damage notes or photo hash metadata..."
+              className="w-full rounded-lg border border-white/[0.08] bg-[#071016] p-3 text-xs text-slate-200 outline-none focus:border-cyan-400/40"
+            />
+            <Button type="button" variant="secondary" onClick={() => void handlePinPreview()} className="w-full">
+              <UploadCloud aria-hidden="true" className="size-3.5" />
+              Generate Deterministic IPFS CID
+            </Button>
+            {pinnedPreview && (
+              <div className="rounded-lg border border-amber-400/15 bg-amber-400/[0.04] p-3">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-200">
+                  Mode: {pinnedPreview.mode}
+                </p>
+                <code className="mt-1 block break-all font-mono text-[10px] text-amber-100">
+                  {pinnedPreview.uri}
+                </code>
               </div>
-              <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-4">
-                <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-                  <ShieldAlert className="size-3.5 text-amber-300" />
-                  IPFS hash preview
-                </div>
-                <div className="mt-3 flex items-start justify-between gap-2 rounded-md border border-amber-400/10 bg-amber-400/[0.035] px-3 py-3">
-                  <code className="break-all font-mono text-[10px] leading-5 text-amber-200">
-                    ipfs://bafy-sample-{selected + 1108}-not-a-real-cid
-                  </code>
-                  <DemoLabel>Sample</DemoLabel>
-                </div>
-                <p className="mt-2 text-[10px] leading-5 text-slate-600">Placeholder only · no evidence upload occurred.</p>
-              </div>
-            </div>
-
-            <div className="mt-4 rounded-lg border border-white/[0.06] p-4">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-                <Scale className="size-3.5 text-cyan-300" />
-                Cast a local preview vote
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  aria-pressed={vote === "buyer"}
-                  onClick={() => setVote("buyer")}
-                  className={`h-11 rounded-lg border text-xs font-semibold transition ${
-                    vote === "buyer" ? "border-cyan-400/30 bg-cyan-400/[0.09] text-cyan-200" : "border-white/[0.08] text-slate-400"
-                  }`}
-                >
-                  Vote Buyer
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={vote === "seller"}
-                  onClick={() => setVote("seller")}
-                  className={`h-11 rounded-lg border text-xs font-semibold transition ${
-                    vote === "seller" ? "border-amber-400/30 bg-amber-400/[0.09] text-amber-200" : "border-white/[0.08] text-slate-400"
-                  }`}
-                >
-                  Vote Seller
-                </button>
-              </div>
-              <div role="status" aria-live="polite" className="mt-3 flex items-center justify-between rounded-md bg-[#071016] px-3 py-2.5">
-                <span className="text-[10px] text-slate-500">Local selection</span>
-                <span className="text-[11px] font-medium text-slate-300">
-                  {vote ? `${vote === "buyer" ? "Buyer" : "Seller"} vote preview` : "No vote selected"}
-                </span>
-              </div>
-              <p className="mt-3 text-[10px] leading-5 text-slate-500">
-                This is only an interface state. No contract vote, wallet signature, or arbiter transaction is submitted.
-              </p>
-            </div>
+            )}
           </div>
         </Panel>
       </div>

@@ -1,224 +1,574 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Boxes,
-  Check,
-  CircleDashed,
-  Fingerprint,
+  CheckCircle2,
+  ExternalLink,
+  Loader2,
+  Lock,
+  Play,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Store,
+  Zap,
 } from "lucide-react";
-import { Button, DemoLabel, DemoWarning, PageHeading, Panel, StatusBadge } from "@/components/ui";
+import demoTxsJson from "../../../../contracts/deployments/demo-txs.json";
+import { Button, PageHeading, Panel, StatusBadge } from "@/components/ui";
+import type { DecodedProofBinEvent } from "@/lib/relayer";
 
-const events = [
-  {
-    title: "Mixed seller stock arrives",
-    detail: "Aster Electronics and a rogue seller are assigned to the same warehouse bin.",
-  },
-  {
-    title: "Genuine inner seal scanned",
-    detail: "The buyer's first sample presentation is accepted by the local scenario.",
-  },
-  {
-    title: "Same inner seal presented again",
-    detail: "The duplicate unit identifier is observed for a second time.",
-  },
-  {
-    title: "Duplicate / nullifier alert",
-    detail: "Local demo state flags a repeated identifier. No nullifier contract is queried.",
-  },
-  {
-    title: "Warehouse bin quarantined",
-    detail: "Local bin state changes to isolated pending review.",
-  },
-  {
-    title: "Rogue seller bond slashed",
-    detail: "Illustrative 500 demo-point penalty; no bond or asset moves.",
-  },
-  {
-    title: "Buyer protection released",
-    detail: "Illustrative 20% refund outcome; no refund or escrow settlement occurs.",
-  },
+type DemoStepName =
+  | "setup-batch"
+  | "intake-genuine"
+  | "intake-rogue"
+  | "buyer1-genuine"
+  | "buyer2-clone-attack";
+
+interface SimTx {
+  step: string;
+  label: string;
+  contract: string;
+  txHash: string;
+  basescanUrl: string;
+  gasUsed: string;
+  blockNumber: string;
+  events?: DecodedProofBinEvent[];
+}
+
+interface DemoState {
+  runLabel: string;
+  batchId: string;
+  warehouseId: string;
+  binId: string;
+  genuineUnitId: string;
+  rogueUnitId: string;
+  genuineOrderId: string;
+  rogueOrderId: string;
+  sharedSecretHash: string;
+  merkleRoot: string;
+  proofForGenuine: string[];
+  proofForRogue: string[];
+  genuineSeller: string;
+  rogueSeller: string;
+  buyer: string;
+  timestamp: string;
+  rogueBondBeforeUsdc: string;
+  rogueBondAfterUsdc: string | null;
+  binStatus: "ACTIVE" | "QUARANTINED";
+  genuineBrandTrustScore: string;
+}
+
+const STEP_SEQUENCE: Array<{ id: DemoStepName; title: string; summary: string }> = [
+  { id: "setup-batch", title: "1. Register 10k-unit batch", summary: "Commit 1 Merkle root in BatchRegistry & verify seller bonds." },
+  { id: "intake-genuine", title: "2. Blind intake (genuine)", summary: "Warehouse signs EIP-712 intake for Genuine Brand unit into Bin #402." },
+  { id: "intake-rogue", title: "3. Blind intake (rogue clone)", summary: "Rogue seller injects cloned QR unit into shared Bin #402." },
+  { id: "buyer1-genuine", title: "4. Buyer #1 gasless scan", summary: "VERIFIED_GENUINE -> 80/20 instant vs return-window split." },
+  { id: "buyer2-clone-attack", title: "5. Buyer #2 clone attack", summary: "CloneDetected -> 100% refund, rogue bond slash, Bin #402 quarantined." },
 ];
 
+const PRESEEDED_TXS: SimTx[] = demoTxsJson.lifecycle.map((item) => ({
+  step: item.step,
+  label: item.step,
+  contract: item.contract,
+  txHash: item.txHash,
+  basescanUrl: item.explorerUrl,
+  gasUsed: String(item.gasUsed),
+  blockNumber: String(item.blockNumber),
+}));
+
+function shortHash(hash: string): string {
+  return hash.length > 14 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash;
+}
+
 export default function AttackWorkspace() {
-  const [step, setStep] = useState(0);
-  const active = step >= 5;
+  const [relayerConfigured, setRelayerConfigured] = useState<boolean | null>(null);
+  const [mode, setMode] = useState<"live" | "replay">("replay");
+  const [busy, setBusy] = useState(false);
+  const [activeAction, setActiveAction] = useState<string>("");
+  const [error, setError] = useState("");
+
+  const [stepIndex, setStepIndex] = useState(0);
+  const [demoState, setDemoState] = useState<DemoState | null>(null);
+  const [liveTxs, setLiveTxs] = useState<SimTx[]>([]);
+  const [replayIndex, setReplayIndex] = useState(PRESEEDED_TXS.length);
+
+  useEffect(() => {
+    let mounted = true;
+    fetch("/api/relay-demo")
+      .then((res) => res.json())
+      .then((data: { configured?: boolean }) => {
+        if (!mounted) return;
+        const configured = Boolean(data.configured);
+        setRelayerConfigured(configured);
+        if (configured) setMode("live");
+      })
+      .catch(() => {
+        if (mounted) setRelayerConfigured(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const isQuarantined =
+    mode === "live" ? demoState?.binStatus === "QUARANTINED" : replayIndex >= PRESEEDED_TXS.length;
+
+  const hasGenuineScan =
+    mode === "live"
+      ? stepIndex >= 4
+      : replayIndex >= PRESEEDED_TXS.length - 1;
+
+  const hasRogueIntake =
+    mode === "live"
+      ? stepIndex >= 3
+      : replayIndex >= 5;
+
+  const rogueBondBefore = mode === "live" ? Number(demoState?.rogueBondBeforeUsdc ?? 500) : 500;
+  const rogueBondAfter =
+    mode === "live"
+      ? demoState?.rogueBondAfterUsdc !== null && demoState?.rogueBondAfterUsdc !== undefined
+        ? Number(demoState.rogueBondAfterUsdc)
+        : rogueBondBefore
+      : isQuarantined
+        ? 480
+        : 500;
+  const bondPct = rogueBondBefore > 0 ? Math.max(0, Math.min(100, (rogueBondAfter / rogueBondBefore) * 100)) : 100;
+
+  const visibleTxs = useMemo(
+    () => (mode === "live" ? liveTxs : PRESEEDED_TXS.slice(0, replayIndex)),
+    [mode, liveTxs, replayIndex],
+  );
+
+  const runLiveStep = async (step: DemoStepName | "full-simulation") => {
+    setBusy(true);
+    setError("");
+    setActiveAction(step);
+    try {
+      const res = await fetch("/api/relay-demo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          step,
+          state: step === "setup-batch" || step === "full-simulation" ? undefined : demoState,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        error?: string;
+        state?: DemoState;
+        transactions?: SimTx[];
+      };
+      if (!res.ok || !data.ok || !data.state) {
+        throw new Error(data.error || "Live Base Sepolia simulation request failed.");
+      }
+
+      setMode("live");
+      setDemoState(data.state);
+      if (step === "full-simulation") {
+        setLiveTxs(data.transactions ?? []);
+        setStepIndex(STEP_SEQUENCE.length);
+      } else {
+        setLiveTxs((prev) => [...prev, ...(data.transactions ?? [])]);
+        const nextIdx = STEP_SEQUENCE.findIndex((s) => s.id === step) + 1;
+        setStepIndex(nextIdx);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Simulation request failed.");
+    } finally {
+      setBusy(false);
+      setActiveAction("");
+    }
+  };
+
+  const resetAll = () => {
+    setError("");
+    if (mode === "live") {
+      setStepIndex(0);
+      setDemoState(null);
+      setLiveTxs([]);
+    } else {
+      setReplayIndex(0);
+    }
+  };
+
+  const runNextReplay = () => {
+    setMode("replay");
+    setReplayIndex((prev) => Math.min(PRESEEDED_TXS.length, prev + 1));
+  };
+
+  const binLabel = mode === "live" && demoState ? demoState.runLabel : "BIN-402 (SeedDemo Live)";
 
   return (
     <>
       <PageHeading
-        eyebrow="Threat simulation / commingling"
-        title="Clone detection simulator"
-        description="Advance a local scenario from mixed inventory to a quarantine and simulated buyer-protection outcome."
+        eyebrow="Wow Moment #1 · Split-Screen Live Attack Console"
+        title="Commingling clone attack simulator"
+        description="Execute a real Base Sepolia commingling attack via the funded relayer—zero MetaMask or ETH needed—or replay the verified SeedDemo receipts."
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
-              variant="secondary"
               type="button"
-              onClick={() => setStep(0)}
-              disabled={step === 0}
+              variant="secondary"
+              onClick={resetAll}
+              disabled={busy}
             >
               <RotateCcw aria-hidden="true" className="size-3.5" />
               Reset
             </Button>
             <Button
               type="button"
-              onClick={() => setStep((current) => Math.min(events.length, current + 1))}
-              disabled={step === events.length}
+              onClick={() => void runLiveStep("full-simulation")}
+              disabled={busy || relayerConfigured === false}
             >
-              {step === events.length ? <Check aria-hidden="true" className="size-3.5" /> : <CircleDashed aria-hidden="true" className="size-3.5" />}
-              {step === events.length ? "Scenario complete" : step === 0 ? "Start simulation" : "Run next event"}
+              {busy && activeAction === "full-simulation" ? (
+                <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+              ) : (
+                <Zap aria-hidden="true" className="size-3.5" />
+              )}
+              {busy && activeAction === "full-simulation"
+                ? "Running on Base Sepolia…"
+                : "Run Live Base Sepolia Attack Simulation"}
             </Button>
           </div>
         }
       />
-      <DemoWarning className="mb-5">
-        Every stage below is an in-browser simulation. Clone detection, nullifier checks, quarantine, bond slashing, and buyer refunds are not connected to a deployed contract.
-      </DemoWarning>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(340px,.9fr)]">
-        <Panel
-          title="Warehouse bin · WH-BIN-041"
-          subtitle="Zone B · Row 4 · mixed-seller inventory"
-          action={<StatusBadge status={active ? "Quarantined" : step > 0 ? "Mixed stock" : "Ready"} tone={active ? "red" : step > 0 ? "amber" : "cyan"} />}
-        >
-          <div className="p-5">
-            <div className={`rounded-xl border p-4 transition-colors sm:p-5 ${
-              active ? "border-red-400/25 bg-red-400/[0.025]" : "border-white/[0.08] bg-[#071016]"
-            }`}>
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs text-slate-400">
-                  <Boxes aria-hidden="true" className="size-4 text-cyan-300" />
-                  Shared receiving bay
-                </div>
-                <DemoLabel>LOCAL BIN VIEW</DemoLabel>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-lg border border-emerald-400/15 bg-emerald-400/[0.04] p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-emerald-200">Aster · trusted</span>
-                    <span className="font-mono text-[10px] text-slate-500">{step > 0 ? "72 DEMO" : "AWAITING"}</span>
-                  </div>
-                  <div className="mt-4 grid grid-cols-6 gap-1.5" role="img" aria-label={step > 0 ? "Illustration of 24 genuine sample unit markers" : "No sample stock has entered the bin"}>
-                    {Array.from({ length: 24 }, (_, index) => (
-                      <span key={index} className={`aspect-square rounded-[3px] border transition-colors ${step > 0 ? "border-emerald-400/25 bg-emerald-400/20" : "border-white/[0.04] bg-white/[0.015]"}`} />
-                    ))}
-                  </div>
-                </div>
-                <div className={`rounded-lg border p-4 transition-colors ${
-                  step > 0 ? "border-red-400/20 bg-red-400/[0.035]" : "border-white/[0.07] bg-white/[0.02]"
-                }`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${step > 0 ? "text-red-200" : "text-slate-500"}`}>Northstar · rogue</span>
-                    <span className="font-mono text-[10px] text-slate-500">{step > 0 ? "8 DEMO" : "AWAITING"}</span>
-                  </div>
-                  <div className="mt-4 grid grid-cols-6 gap-1.5" role="img" aria-label="Illustration of 8 rogue sample unit markers">
-                    {Array.from({ length: 24 }, (_, index) => (
-                      <span key={index} className={`aspect-square rounded-[3px] border transition-colors ${
-                        step > 0 && index < 8
-                          ? active ? "border-red-400/50 bg-red-400/40" : "border-amber-400/40 bg-amber-400/25"
-                          : "border-white/[0.06] bg-white/[0.025]"
-                      }`} />
-                    ))}
-                  </div>
-                </div>
-              </div>
-              {step >= 4 && (
-                <div className="mt-4 flex flex-wrap items-center gap-2 rounded-md border border-red-400/15 bg-red-400/[0.06] px-3 py-2.5 text-xs text-red-200" role="status" aria-live="polite">
-                  <ShieldAlert aria-hidden="true" className="size-4" />
-                  DEMO: mixed bin quarantined after duplicate alert
-                </div>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#0b1821] px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">
+            Execution mode
+          </span>
+          <button
+            type="button"
+            onClick={() => setMode("live")}
+            className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+              mode === "live"
+                ? "border-cyan-400/30 bg-cyan-400/10 text-cyan-200"
+                : "border-white/[0.08] text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Live Relayer ({relayerConfigured ? "Ready" : "Key Unset"})
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("replay")}
+            className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+              mode === "replay"
+                ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                : "border-white/[0.08] text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Verified SeedDemo Replay (9 BaseScan Txs)
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {mode === "live" ? (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy || stepIndex >= STEP_SEQUENCE.length || relayerConfigured === false}
+              onClick={() => void runLiveStep(STEP_SEQUENCE[stepIndex].id)}
+            >
+              {busy && activeAction !== "full-simulation" ? (
+                <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+              ) : (
+                <Play aria-hidden="true" className="size-3.5" />
               )}
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {[
-                { label: "Aster Electronics", id: "SELLER-DEMO-01", bond: "1,000 demo pts", rogue: false },
-                { label: "Northstar Outlet", id: "SELLER-DEMO-02", bond: step >= 6 ? "500 demo pts · simulated slash" : "1,000 demo pts", rogue: true },
-              ].map((seller) => (
-                <div key={seller.id} className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-xs font-medium text-slate-200">
-                      <Store aria-hidden="true" className={`size-3.5 ${seller.rogue ? "text-red-300" : "text-cyan-300"}`} />
-                      {seller.label}
-                    </span>
-                    <DemoLabel>DEMO</DemoLabel>
-                  </div>
-                  <p className="mt-2 font-mono text-[9px] text-slate-600">{seller.id}</p>
-                  <p className={`mt-3 text-xs font-semibold ${seller.rogue && step >= 6 ? "text-red-200" : "text-slate-300"}`}>
-                    Bond: {seller.bond}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </Panel>
-
-        <Panel
-          title="Event timeline"
-          subtitle={`${step} of ${events.length} local demo events`}
-          action={<DemoLabel>DEMO EVENTS</DemoLabel>}
-        >
-          <ol className="space-y-2 p-4 sm:p-5">
-            {events.map((event, index) => {
-              const complete = step > index;
-              const current = step === index;
-              return (
-                <li
-                  key={event.title}
-                  className={`flex gap-3 rounded-lg border px-3 py-3 transition-colors ${
-                    complete
-                      ? "border-cyan-400/10 bg-cyan-400/[0.025]"
-                      : current
-                        ? "border-white/[0.1] bg-white/[0.025]"
-                        : "border-white/[0.04] opacity-55"
-                  }`}
-                >
-                  <span className={`grid size-7 shrink-0 place-items-center rounded-md border font-mono text-[10px] ${
-                    complete ? "border-cyan-400/20 bg-cyan-400/[0.08] text-cyan-200" : "border-white/[0.07] text-slate-500"
-                  }`}>
-                    {complete ? <Check aria-hidden="true" className="size-3.5" /> : String(index + 1).padStart(2, "0")}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-xs font-medium text-slate-200">{event.title}</p>
-                      <DemoLabel>DEMO</DemoLabel>
-                    </div>
-                    <p className="mt-1 text-[10px] leading-5 text-slate-500">{event.detail}</p>
-                  </div>
-                  {current && <Fingerprint aria-hidden="true" className="mt-1 size-3.5 shrink-0 text-cyan-300" />}
-                </li>
-              );
-            })}
-          </ol>
-          <div className="border-t border-white/[0.05] px-5 py-3">
-            <p aria-live="polite" className="text-[10px] leading-5 text-slate-500">
-              {step === 0 ? "Start to load the mixed seller inventory into the sample bin." : step === events.length ? "All simulated events are complete. Reset to replay." : `${events[step - 1].title} · local state only`}
-            </p>
-          </div>
-        </Panel>
+              {stepIndex >= STEP_SEQUENCE.length
+                ? "All 5 live steps complete"
+                : `Step ${STEP_SEQUENCE[stepIndex].title}`}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={replayIndex >= PRESEEDED_TXS.length}
+              onClick={runNextReplay}
+            >
+              <Play aria-hidden="true" className="size-3.5" />
+              {replayIndex >= PRESEEDED_TXS.length
+                ? "Replay complete"
+                : `Replay Tx ${replayIndex + 1} / ${PRESEEDED_TXS.length}`}
+            </Button>
+          )}
+        </div>
       </div>
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-3">
-        {[
-          ["Bin state", active ? "Quarantined" : step > 0 ? "Mixed inventory" : "Awaiting intake", active ? "red" : "cyan"],
-          ["Rogue bond", step >= 6 ? "−500 demo pts" : "1,000 demo pts", step >= 6 ? "red" : "amber"],
-          ["Buyer protection", step >= 7 ? "20% simulated refund" : "20% illustrative hold", step >= 7 ? "emerald" : "cyan"],
-        ].map(([label, value, tone]) => (
-          <div key={label} className="rounded-xl border border-white/[0.07] bg-[#0b1821] p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs text-slate-500">{label}</p>
-              <DemoLabel>DEMO</DemoLabel>
+      {relayerConfigured === false && (
+        <div
+          role="note"
+          className="mb-5 flex items-start gap-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] px-4 py-3 text-xs text-amber-100/90"
+        >
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-300" />
+          <p>
+            <span className="font-semibold text-amber-200">Server relayer not configured: </span>
+            Set <code className="font-mono text-amber-200">RELAYER_PRIVATE_KEY</code> in{" "}
+            <code className="font-mono text-amber-200">frontend/.env.local</code> (or Vercel Env Vars) to trigger new live Base Sepolia writes. Meanwhile, the{" "}
+            <strong>Verified SeedDemo Replay</strong> tab displays all 9 real mined BaseScan receipts.
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="mb-5 rounded-lg border border-red-400/25 bg-red-400/[0.06] px-4 py-3 text-xs text-red-200"
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)]">
+        {/* LEFT PANEL: Warehouse Bin #402 */}
+        <Panel
+          title={`Warehouse ${binLabel}`}
+          subtitle="Blast-radius isolation · Genuine Brand vs Rogue Seller"
+          action={
+            <StatusBadge
+              status={isQuarantined ? "QUARANTINED" : hasRogueIntake ? "ACTIVE · MIXED" : "ACTIVE"}
+              tone={isQuarantined ? "red" : hasRogueIntake ? "amber" : "green"}
+            />
+          }
+        >
+          <div className="space-y-4 p-5">
+            <div
+              className={`rounded-xl border p-4 transition-colors ${
+                isQuarantined
+                  ? "border-red-400/30 bg-red-400/[0.03]"
+                  : "border-white/[0.08] bg-[#071016]"
+              }`}
+            >
+              <div className="mb-3 flex items-center justify-between text-xs text-slate-400">
+                <span className="flex items-center gap-2">
+                  <Boxes aria-hidden="true" className="size-4 text-cyan-300" />
+                  Shared fulfillment bay
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">CHAIN 84532</span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/[0.045] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-emerald-200">
+                      Genuine Brand
+                    </span>
+                    <StatusBadge status="100% Protected" tone="green" />
+                  </div>
+                  <p className="mt-2 font-mono text-[10px] text-slate-400">
+                    Unit: {mode === "live" && demoState ? shortHash(demoState.genuineUnitId) : "0x3e9002…6fc7fe"}
+                  </p>
+                  <div className="mt-3 rounded border border-emerald-400/15 bg-emerald-400/[0.06] px-2.5 py-2 text-[10px] text-emerald-200">
+                    <CheckCircle2 aria-hidden="true" className="mr-1.5 inline size-3.5" />
+                    {hasGenuineScan ? "SETTLED · 80/20 split paid" : "IN_BIN · Shippable"}
+                  </div>
+                </div>
+
+                <div
+                  className={`rounded-lg border p-3.5 transition-colors ${
+                    isQuarantined
+                      ? "border-red-400/35 bg-red-400/[0.06]"
+                      : "border-amber-400/20 bg-amber-400/[0.04]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-red-200">
+                      Rogue Seller
+                    </span>
+                    <StatusBadge
+                      status={isQuarantined ? "FLAGGED" : "INJECTED"}
+                      tone={isQuarantined ? "red" : "amber"}
+                    />
+                  </div>
+                  <p className="mt-2 font-mono text-[10px] text-slate-400">
+                    Unit: {mode === "live" && demoState ? shortHash(demoState.rogueUnitId) : "0xb4a2f5…13dc9e"}
+                  </p>
+                  <div className="mt-3 rounded border border-red-400/20 bg-red-400/[0.07] px-2.5 py-2 text-[10px] text-red-200">
+                    {isQuarantined ? (
+                      <>
+                        <ShieldAlert aria-hidden="true" className="mr-1.5 inline size-3.5" />
+                        QUARANTINED · Bond slashed
+                      </>
+                    ) : (
+                      "Cloned secret QR awaiting scan"
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
-            <p className={`mt-3 text-sm font-semibold ${
-              tone === "red" ? "text-red-200" : tone === "emerald" ? "text-emerald-200" : tone === "amber" ? "text-amber-200" : "text-cyan-200"
-            }`}>{value}</p>
-            <p className="mt-1 text-[10px] text-slate-600">No contract state changed</p>
+
+            {/* Blast-Radius Quarantine Hold List */}
+            <div className="rounded-lg border border-white/[0.07] bg-[#071016] p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                  <Lock aria-hidden="true" className="size-3.5 text-red-300" />
+                  Blast-Radius Quarantine Hold List
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {isQuarantined ? "ROGUE UNITS ISOLATED" : "MONITORING"}
+                </span>
+              </div>
+              <div className="space-y-2 text-[11px]">
+                <div className="flex items-center justify-between rounded-md border border-red-400/15 bg-red-400/[0.04] px-3 py-2">
+                  <span className="font-mono text-red-100">Rogue Box #1 (Cloned QR)</span>
+                  <span className="rounded border border-red-400/25 bg-red-400/10 px-2 py-0.5 font-mono text-[9px] font-bold text-red-200">
+                    {isQuarantined ? "HOLD — DO NOT SHIP" : "AT RISK"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border border-red-400/15 bg-red-400/[0.04] px-3 py-2">
+                  <span className="font-mono text-red-100">Rogue Box #2 (Same Seller in Bin)</span>
+                  <span className="rounded border border-red-400/25 bg-red-400/10 px-2 py-0.5 font-mono text-[9px] font-bold text-red-200">
+                    {isQuarantined ? "HOLD — DO NOT SHIP" : "AT RISK"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border border-emerald-400/15 bg-emerald-400/[0.04] px-3 py-2">
+                  <span className="font-mono text-emerald-100">Genuine Brand Batch Units</span>
+                  <span className="rounded border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                    CLEAR — UNAFFECTED
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Rogue Bond Meter & Brand Trust Score */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span className="flex items-center gap-1.5">
+                    <Store aria-hidden="true" className="size-3.5 text-red-300" />
+                    Rogue Seller Bond
+                  </span>
+                  <span className="font-mono text-[10px] text-red-200">
+                    {isQuarantined ? "−20 USDC slashed" : "Staked"}
+                  </span>
+                </div>
+                <p className="mt-2 font-mono text-lg font-semibold text-white">
+                  {rogueBondAfter} <span className="text-xs font-normal text-slate-400">/ {rogueBondBefore} USDC</span>
+                </p>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/[0.08]">
+                  <div
+                    className={`h-full transition-all duration-500 ${
+                      isQuarantined ? "bg-red-400" : "bg-amber-300"
+                    }`}
+                    style={{ width: `${bondPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/[0.04] p-4">
+                <div className="flex items-center justify-between text-xs text-emerald-200">
+                  <span className="flex items-center gap-1.5">
+                    <ShieldCheck aria-hidden="true" className="size-3.5" />
+                    Genuine Brand Trust Score
+                  </span>
+                </div>
+                <p className="mt-2 font-mono text-2xl font-semibold text-emerald-300">
+                  {demoState?.genuineBrandTrustScore ?? "100%"}
+                </p>
+                <p className="mt-1 text-[10px] text-emerald-200/80">
+                  Zero reputation damage from neighboring rogue seller
+                </p>
+              </div>
+            </div>
           </div>
-        ))}
+        </Panel>
+
+        {/* RIGHT PANEL: Buyer Scans + Live BaseScan Tx Feed */}
+        <Panel
+          title="Buyer Scans & Live BaseScan Feed"
+          subtitle={`${visibleTxs.length} verified Base Sepolia transaction${visibleTxs.length === 1 ? "" : "s"}`}
+          action={<StatusBadge status="Base Sepolia" tone="cyan" />}
+        >
+          <div className="space-y-4 p-5">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div
+                className={`rounded-lg border p-3.5 ${
+                  hasGenuineScan
+                    ? "border-emerald-400/25 bg-emerald-400/[0.05]"
+                    : "border-white/[0.07] bg-white/[0.02]"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-300">
+                    Buyer #1 Scan
+                  </span>
+                  <StatusBadge
+                    status={hasGenuineScan ? "VERIFIED" : "PENDING"}
+                    tone={hasGenuineScan ? "green" : "cyan"}
+                  />
+                </div>
+                <p className="mt-2 text-xs text-slate-200">
+                  {hasGenuineScan ? "80 USDC instant · 20 USDC reserve (60s)" : "Awaiting delivery scan"}
+                </p>
+                <p className="mt-1 font-mono text-[9px] text-slate-500">Gasless RELAYER_ROLE claim</p>
+              </div>
+
+              <div
+                className={`rounded-lg border p-3.5 ${
+                  isQuarantined
+                    ? "border-red-400/30 bg-red-400/[0.06]"
+                    : "border-white/[0.07] bg-white/[0.02]"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-300">
+                    Buyer #2 Scan
+                  </span>
+                  <StatusBadge
+                    status={isQuarantined ? "CLONE DETECTED" : "PENDING"}
+                    tone={isQuarantined ? "red" : "amber"}
+                  />
+                </div>
+                <p className="mt-2 text-xs text-slate-200">
+                  {isQuarantined
+                    ? "100 USDC refunded + 20 USDC slash comp"
+                    : "Cloned secret awaiting nullifier check"}
+                </p>
+                <p className="mt-1 font-mono text-[9px] text-slate-500">Auto-refund + Bin quarantine</p>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-white/[0.07] bg-[#071016]">
+              <div className="border-b border-white/[0.07] px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                BaseScan Transaction Feed
+              </div>
+              {visibleTxs.length === 0 ? (
+                <p className="px-4 py-8 text-center text-xs text-slate-500">
+                  Click &ldquo;Run Live Base Sepolia Attack Simulation&rdquo; or switch to Verified SeedDemo Replay to inspect transactions.
+                </p>
+              ) : (
+                <ul className="max-h-[380px] divide-y divide-white/[0.05] overflow-y-auto">
+                  {visibleTxs.map((tx) => (
+                    <li key={`${tx.txHash}-${tx.step}`} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-slate-200">{tx.label}</p>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-500">
+                          <span>{tx.contract}</span>
+                          <span>·</span>
+                          <span>blk {tx.blockNumber}</span>
+                          <span className="rounded border border-cyan-400/20 bg-cyan-400/[0.06] px-1.5 py-0.5 text-[9px] text-cyan-200">
+                            {Number(tx.gasUsed).toLocaleString()} gas
+                          </span>
+                        </div>
+                      </div>
+                      <a
+                        href={tx.basescanUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-cyan-400/25 bg-cyan-400/[0.08] px-2.5 py-1 font-mono text-[10px] text-cyan-200 transition hover:bg-cyan-400/15"
+                      >
+                        {shortHash(tx.txHash)}
+                        <ExternalLink aria-hidden="true" className="size-3" />
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </Panel>
       </div>
     </>
   );

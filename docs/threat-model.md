@@ -18,14 +18,14 @@ Measured from `contracts/GAS_REPORT.md` (`forge test -vvv --gas-report`, Solc `0
 
 | Operation | ProofBin Merkle Architecture (Measured Gas) | Naive Per-Item ERC-721 Minting (Estimated Gas) | Scale Savings (10,000 Units) |
 | --- | --- | --- | --- |
-| **Register 10,000-Unit Batch** | `209,983` gas max (`209,306` avg) in **1 transaction** (`BatchRegistry.registerBatch`) | ~`100,000`–`150,000` gas × `10,000` tx = **1.0B–1.5B gas** | **> 99.98% gas reduction** |
-| **Warehouse Blind Intake Attestation** | `285,630` gas median (`249,748` avg) (`CustodyAttestor.recordIntake`) | ~`120,000`+ per custody transfer | Zero PII, 1 EIP-712 sig per unit |
-| **Create 80/20 Escrow Order** | `305,005` gas median (`303,817` avg) (`EscrowSlashVault.createOrder`) | N/A (Web2 escrow or custom transfer) | Locks buyer USDC + tiered seller bond |
-| **Gasless Delivery Scan & Split/Slash** | `233,180` gas median (`227,570` avg) (`EscrowSlashVault.confirmDeliveryWithScan`) | On-chain transfer + manual dispute | Atomic Merkle verify (`39,593` avg) + split or slash |
-| **Blast-Radius Bin Quarantine & Slash** | `31,162` gas median (`31,139` avg) (`CustodyAttestor.freezeBinAndSlash`) | Manual off-chain audit & recall | Isolates rogue units only; genuine sellers unaffected |
+| **Register 10,000-Unit Batch** | `209,983` live Base Sepolia gas (`209,306` avg in unit/fuzz) in **1 transaction** (`BatchRegistry.registerBatch`) | ~`100,000`–`150,000` gas × `10,000` tx = **1.0B–1.5B gas** | **> 99.98% gas reduction** |
+| **Warehouse Blind Intake Attestation** | `285,666` live gas (`CustodyAttestor.recordIntake`, Bin #402) | ~`120,000`+ per custody transfer | Zero PII, 1 EIP-712 sig per unit |
+| **Create 80/20 Escrow Order** | `302,205` live gas (`EscrowSlashVault.createOrder`) | N/A (Web2 escrow or custom transfer) | Locks buyer USDC + tiered seller bond |
+| **Gasless Delivery Scan & 80/20 Split** | `217,416` live gas (`EscrowSlashVault.confirmDeliveryWithScan`) | On-chain transfer + manual dispute | Atomic Merkle verify + 80/20 split |
+| **Clone Detection, Slash & Bin Quarantine** | `229,626` live gas (`EscrowSlashVault.confirmDeliveryWithScan`) | Manual off-chain audit & recall | Isolates rogue units only; genuine sellers unaffected |
 | **Release 20% Return Reserve** | `67,489` gas median (`67,651` avg) (`EscrowSlashVault.releaseReturnReserve`) | Manual settlement | Automatic after `returnWindow` |
 
-> Note: Live Base Sepolia `SeedDemo.s.sol` transaction hashes (`contracts/deployments/demo-txs.json`) will be recorded upon live broadcast once `contracts/.env` is populated.
+> Live Base Sepolia `SeedDemo.s.sol` receipts are recorded in [contracts/deployments/demo-txs.json](../contracts/deployments/demo-txs.json).
 
 ---
 

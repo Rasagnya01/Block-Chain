@@ -1,0 +1,84 @@
+{
+  "chainId": 84532,
+  "network": "base-sepolia",
+  "script": "SeedDemo.s.sol",
+  "actors": {
+    "brandWarehouseRelayer": "0x974217D49327D834310C840aDeAAb189EAB57BF7",
+    "rogueSeller": "0x75Cb53a29b1F2dcD27dBC07622a3F63ebC401683",
+    "buyer": "0x849359DA9831fD5Adf985FDCc08457C1324Aa6cD"
+  },
+  "lifecycle": [
+    {
+      "step": "depositSellerBond",
+      "contract": "CustodyAttestor",
+      "txHash": "0x76ebbbf4c902cc6e387b38682629552ed2d9c065d8f50dcff2ed3cbe20e7f844",
+      "blockNumber": 79295071,
+      "gasUsed": 53968,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0x76ebbbf4c902cc6e387b38682629552ed2d9c065d8f50dcff2ed3cbe20e7f844"
+    },
+    {
+      "step": "depositWarehouseBond",
+      "contract": "CustodyAttestor",
+      "txHash": "0x4b214e6d10234c07d962cbaeddee739e99ac0cbe7de0a12aed05715652d7bc98",
+      "blockNumber": 79295076,
+      "gasUsed": 49564,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0x4b214e6d10234c07d962cbaeddee739e99ac0cbe7de0a12aed05715652d7bc98"
+    },
+    {
+      "step": "registerBatch (10,000 units)",
+      "contract": "BatchRegistry",
+      "txHash": "0x57b4098e24fcf5871ca1c214442b0b5a83caa733c48dfe6800a3bbb125529fe5",
+      "blockNumber": 79295081,
+      "gasUsed": 209983,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0x57b4098e24fcf5871ca1c214442b0b5a83caa733c48dfe6800a3bbb125529fe5"
+    },
+    {
+      "step": "recordIntake (Genuine Unit -> Bin #402)",
+      "contract": "CustodyAttestor",
+      "txHash": "0x25feba890189adba8ec1fbe845912e528455784b630e845ab3488c7eb21542d4",
+      "blockNumber": 79295108,
+      "gasUsed": 285666,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0x25feba890189adba8ec1fbe845912e528455784b630e845ab3488c7eb21542d4"
+    },
+    {
+      "step": "recordIntake (Rogue Unit -> Bin #402)",
+      "contract": "CustodyAttestor",
+      "txHash": "0xd12da72d77f5269141ba9e185ceb6950d1ceea8db0ab6a1ae948b1f46e1f731b",
+      "blockNumber": 79295113,
+      "gasUsed": 226372,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0xd12da72d77f5269141ba9e185ceb6950d1ceea8db0ab6a1ae948b1f46e1f731b"
+    },
+    {
+      "step": "createOrder (Genuine Unit)",
+      "contract": "EscrowSlashVault",
+      "txHash": "0xf4a6883bb493de7357372f78ecb5d79e469ac18d7f4bcc2f99b042f592bbfbf0",
+      "blockNumber": 79295117,
+      "gasUsed": 302205,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0xf4a6883bb493de7357372f78ecb5d79e469ac18d7f4bcc2f99b042f592bbfbf0"
+    },
+    {
+      "step": "createOrder (Cloned Unit)",
+      "contract": "EscrowSlashVault",
+      "txHash": "0x969137d56607c7bf8240e81542912fe61917ca1e5c62403142e0b7328644a290",
+      "blockNumber": 79295122,
+      "gasUsed": 280305,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0x969137d56607c7bf8240e81542912fe61917ca1e5c62403142e0b7328644a290"
+    },
+    {
+      "step": "confirmDeliveryWithScan (VERIFIED_GENUINE + 80/20 Split)",
+      "contract": "EscrowSlashVault",
+      "txHash": "0xca6bfcfac440ed0b1979eef5384cdeabca6d5b156168a3f2017cac99dcab8123",
+      "blockNumber": 79295127,
+      "gasUsed": 217416,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0xca6bfcfac440ed0b1979eef5384cdeabca6d5b156168a3f2017cac99dcab8123"
+    },
+    {
+      "step": "confirmDeliveryWithScan (CloneDetected + SellerSlashed + BinQuarantined)",
+      "contract": "EscrowSlashVault",
+      "txHash": "0xec576ab0f51ec61c23ad417ae3b48f10131e77f528757d403f6504d59d3581d1",
+      "blockNumber": 79295133,
+      "gasUsed": 229626,
+      "explorerUrl": "https://sepolia.basescan.org/tx/0xec576ab0f51ec61c23ad417ae3b48f10131e77f528757d403f6504d59d3581d1"
+    }
+  ]
+}

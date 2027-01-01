@@ -1,0 +1,18 @@
+{
+  "chainId": 84532,
+  "network": "base-sepolia",
+  "blockNumber": 79294200,
+  "timestamp": 1798780708,
+  "deployer": "0x974217D49327D834310C840aDeAAb189EAB57BF7",
+  "relayer": "0x974217D49327D834310C840aDeAAb189EAB57BF7",
+  "MockUSDC": "0xF70c121d6309F57Aa37d96FaB7b4fCEACd244c51",
+  "BatchRegistry": "0xbCbfe7e7D766C98958B90AE905bf4c5D2bF379ae",
+  "CustodyAttestor": "0x268DF8E8F0B2EF4036f27C7E411997b973BAC691",
+  "EscrowSlashVault": "0x5540C6881d44cD19136074EB5071777f4D8D8Bc1",
+  "explorerUrls": {
+    "MockUSDC": "https://sepolia.basescan.org/address/0xF70c121d6309F57Aa37d96FaB7b4fCEACd244c51#code",
+    "BatchRegistry": "https://sepolia.basescan.org/address/0xbCbfe7e7D766C98958B90AE905bf4c5D2bF379ae#code",
+    "CustodyAttestor": "https://sepolia.basescan.org/address/0x268DF8E8F0B2EF4036f27C7E411997b973BAC691#code",
+    "EscrowSlashVault": "https://sepolia.basescan.org/address/0x5540C6881d44cD19136074EB5071777f4D8D8Bc1#code"
+  }
+}

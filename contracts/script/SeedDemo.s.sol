@@ -19,7 +19,7 @@ contract SeedDemo is Script {
     uint256 public constant ORDER_AMOUNT = 100 * 10 ** 6; // 100 USDC
     uint256 public constant SELLER_BOND = 500 * 10 ** 6; // 500 USDC
     uint256 public constant WAREHOUSE_BOND = 1_000 * 10 ** 6; // 1,000 USDC
-    uint256 public constant GAS_STIPEND = 0.002 ether;
+    uint256 public constant GAS_STIPEND = 0.000012 ether;
 
     function run() external {
         uint256 deployerPk = vm.envUint("PRIVATE_KEY");

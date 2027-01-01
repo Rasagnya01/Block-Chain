@@ -11,12 +11,15 @@
 | --- | --- |
 | **Live Web App (Vercel)** | `TBD` *(Vercel deploy after `feat/frontend` merge)* |
 | **5-Min Video Pitch** | `TBD` |
-| **Target Network** | Base Sepolia (`chainId: 84532`) |
-| **`MockUSDC.sol`** | `Pending Base Sepolia broadcast` — [MockUSDC.sol](contracts/src/MockUSDC.sol) |
-| **`BatchRegistry.sol`** | `Pending Base Sepolia broadcast` — [BatchRegistry.sol](contracts/src/BatchRegistry.sol) |
-| **`CustodyAttestor.sol`** | `Pending Base Sepolia broadcast` — [CustodyAttestor.sol](contracts/src/CustodyAttestor.sol) |
-| **`EscrowSlashVault.sol`** | `Pending Base Sepolia broadcast` — [EscrowSlashVault.sol](contracts/src/EscrowSlashVault.sol) |
-| **Live Demo Transactions** | `Pending SeedDemo.s.sol broadcast` — [SeedDemo.s.sol](contracts/script/SeedDemo.s.sol) |
+| **Network** | Base Sepolia (`chainId: 84532`) |
+| **`MockUSDC.sol`** | [`0xF70c121d6309F57Aa37d96FaB7b4fCEACd244c51`](https://sepolia.basescan.org/address/0xF70c121d6309F57Aa37d96FaB7b4fCEACd244c51#code) *(Verified)* |
+| **`BatchRegistry.sol`** | [`0xbCbfe7e7D766C98958B90AE905bf4c5D2bF379ae`](https://sepolia.basescan.org/address/0xbCbfe7e7D766C98958B90AE905bf4c5D2bF379ae#code) *(Verified)* |
+| **`CustodyAttestor.sol`** | [`0x268DF8E8F0B2EF4036f27C7E411997b973BAC691`](https://sepolia.basescan.org/address/0x268DF8E8F0B2EF4036f27C7E411997b973BAC691#code) *(Verified)* |
+| **`EscrowSlashVault.sol`** | [`0x5540C6881d44cD19136074EB5071777f4D8D8Bc1`](https://sepolia.basescan.org/address/0x5540C6881d44cD19136074EB5071777f4D8D8Bc1#code) *(Verified)* |
+| **Live Demo: Batch Register (10k units)** | [`0x57b409...29fe5`](https://sepolia.basescan.org/tx/0x57b4098e24fcf5871ca1c214442b0b5a83caa733c48dfe6800a3bbb125529fe5) (`209,983` gas) |
+| **Live Demo: Genuine 80/20 Scan** | [`0xca6bfc...b8123`](https://sepolia.basescan.org/tx/0xca6bfcfac440ed0b1979eef5384cdeabca6d5b156168a3f2017cac99dcab8123) (`217,416` gas) |
+| **Live Demo: `CloneDetected` & `BinQuarantined`** | [`0xec576a...581d1`](https://sepolia.basescan.org/tx/0xec576ab0f51ec61c23ad417ae3b48f10131e77f528757d403f6504d59d3581d1) (`229,626` gas) |
+| **Deployment & Demo Logs** | [base-sepolia.json](contracts/deployments/base-sepolia.json) · [demo-txs.json](contracts/deployments/demo-txs.json) |
 | **Foundry Test & Gas Report** | `15/15` passing (`11` unit + `4` fuzz × `256` runs) — [GAS_REPORT.md](contracts/GAS_REPORT.md) |
 | **Threat Model & Benchmarks** | [docs/threat-model.md](docs/threat-model.md) |
 
@@ -134,10 +137,10 @@ npm install
 cat << 'EOF' > .env.local
 NEXT_PUBLIC_CHAIN_ID=84532
 NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL=https://sepolia.base.org
-NEXT_PUBLIC_MOCK_USDC_ADDRESS=<MockUSDC_Address>
-NEXT_PUBLIC_BATCH_REGISTRY_ADDRESS=<BatchRegistry_Address>
-NEXT_PUBLIC_CUSTODY_ATTESTOR_ADDRESS=<CustodyAttestor_Address>
-NEXT_PUBLIC_ESCROW_VAULT_ADDRESS=<EscrowSlashVault_Address>
+NEXT_PUBLIC_MOCK_USDC_ADDRESS=0xF70c121d6309F57Aa37d96FaB7b4fCEACd244c51
+NEXT_PUBLIC_BATCH_REGISTRY_ADDRESS=0xbCbfe7e7D766C98958B90AE905bf4c5D2bF379ae
+NEXT_PUBLIC_CUSTODY_ATTESTOR_ADDRESS=0x268DF8E8F0B2EF4036f27C7E411997b973BAC691
+NEXT_PUBLIC_ESCROW_VAULT_ADDRESS=0x5540C6881d44cD19136074EB5071777f4D8D8Bc1
 RELAYER_PRIVATE_KEY=<Relayer_Private_Key>
 EOF
 

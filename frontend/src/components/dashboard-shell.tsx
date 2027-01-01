@@ -13,6 +13,8 @@ import {
   Warehouse,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { ChainStatus } from "@/components/chain-status";
+import { WalletConnection } from "@/components/wallet-connection";
 import { NetworkBadge } from "@/components/ui";
 
 const navItems = [
@@ -76,7 +78,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           <NetworkBadge />
           <div className="mt-3 flex items-center gap-2 px-1 text-[10px] text-slate-600">
             <CircleHelp aria-hidden="true" className="size-3.5" />
-            Demo workspace · no contracts configured
+            Public reads · wallet optional
           </div>
         </div>
       </aside>
@@ -103,7 +105,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               <span className="size-1.5 rounded-full bg-amber-400" />
               Demo environment
             </div>
-            <NetworkBadge compact />
+            <div className="hidden sm:block">
+              <ChainStatus compact />
+            </div>
+            <WalletConnection />
           </div>
         </header>
 
@@ -129,6 +134,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
+
+        <div className="px-3 py-2 sm:hidden">
+          <ChainStatus compact />
+        </div>
 
         <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           {children}

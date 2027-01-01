@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import "@rainbow-me/rainbowkit/styles.css";
 import { DashboardShell } from "@/components/dashboard-shell";
+import { AppProviders } from "./providers";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -29,7 +31,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full">
-        <DashboardShell>{children}</DashboardShell>
+        <AppProviders>
+          <DashboardShell>{children}</DashboardShell>
+        </AppProviders>
       </body>
     </html>
   );

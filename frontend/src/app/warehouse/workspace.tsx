@@ -12,6 +12,7 @@ import {
   Store,
 } from "lucide-react";
 import { Button, DemoLabel, DemoWarning, EmptyState, PageHeading, Panel, StatusBadge } from "@/components/ui";
+import { ContractLookupPanel } from "@/components/contract-lookup";
 
 type DemoUnit = {
   unitId: string;
@@ -77,6 +78,13 @@ export default function WarehouseWorkspace() {
       <DemoWarning className="mb-5">
         A demo intake attestation is not an EIP-712 signature. A real deployment still needs a configured chain contract, domain separator, signer, and transaction path.
       </DemoWarning>
+
+      <div className="mb-5">
+        <ContractLookupPanel
+          kind="custody"
+          subtitle="Read unit custody and associated bin status using a real bytes32 unit ID."
+        />
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(300px,.72fr)_minmax(0,1.28fr)]">
         <Panel title="Outer barcode lookup" subtitle="Enter the public unit identifier">

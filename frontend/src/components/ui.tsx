@@ -5,7 +5,7 @@ import { Activity, Radio } from "lucide-react";
 export function NetworkBadge({ compact = false }: { compact?: boolean }) {
   return (
     <div
-      aria-label="Base Sepolia, chain ID 84532, wallet not connected"
+      aria-label="Base Sepolia target network, chain ID 84532"
       className={`flex items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] ${
         compact ? "px-2.5 py-2" : "px-3 py-3"
       }`}
@@ -14,14 +14,13 @@ export function NetworkBadge({ compact = false }: { compact?: boolean }) {
         <Radio aria-hidden="true" className="size-3.5" />
       </span>
       <span className="min-w-0">
-        <span className="block text-[11px] font-semibold text-slate-200">Base Sepolia</span>
+        <span className="block text-[11px] font-semibold text-slate-200">Base Sepolia target</span>
         {!compact && (
           <span className="mt-1 block font-mono text-[9px] text-slate-500">
-            CHAIN ID 84532 · WALLET OFFLINE
+            CHAIN ID 84532 · RPC STATUS IN HEADER
           </span>
         )}
       </span>
-      {compact && <span className="sr-only">Wallet is not connected</span>}
     </div>
   );
 }

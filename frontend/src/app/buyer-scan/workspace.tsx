@@ -14,6 +14,8 @@ import {
   StopCircle,
 } from "lucide-react";
 import { DemoLabel, DemoWarning, PageHeading, Panel, StatusBadge } from "@/components/ui";
+import { ContractLookupPanel } from "@/components/contract-lookup";
+import { WalletBalanceLookup } from "@/components/wallet-balance-lookup";
 
 type ScanResult = {
   outcome: "genuine" | "clone" | "unknown";
@@ -146,6 +148,14 @@ export default function BuyerWorkspace() {
       <DemoWarning className="mb-5">
         A genuine sample can pass once; repeating its unit identifier triggers the local duplicate-scan demonstration. This does not prove authenticity on Base Sepolia.
       </DemoWarning>
+
+      <div className="mb-5 grid gap-5 xl:grid-cols-2">
+        <ContractLookupPanel
+          kind="order"
+          subtitle="Read an actual order and its dispute state by bytes32 order ID."
+        />
+        <WalletBalanceLookup />
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(300px,.78fr)_minmax(0,1.22fr)]">
         <Panel title="Inner QR scanner" subtitle="Camera is opt-in · manual input is always available">

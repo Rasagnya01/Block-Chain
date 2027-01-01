@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { FileText, Scale, ShieldAlert } from "lucide-react";
 import { DemoLabel, DemoWarning, PageHeading, Panel, StatusBadge } from "@/components/ui";
+import { ContractLookupPanel } from "@/components/contract-lookup";
 
 const disputes = [
   ["ARB-1108", "Duplicate scan", "WH-BIN-041", "Buyer claim", "Evidence added"],
@@ -31,6 +32,13 @@ export default function ArbiterWorkspace() {
         <DemoWarning className="mb-5">
           Cases, evidence references, and vote controls are illustrative. Votes are held in component state and no contract transaction is submitted.
         </DemoWarning>
+
+        <div className="mb-5">
+          <ContractLookupPanel
+            kind="dispute"
+            subtitle="Inspect an actual on-chain dispute by entering its existing order ID."
+          />
+        </div>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(300px,.72fr)_minmax(0,1.28fr)]">
         <Panel title="Dispute list" subtitle="Illustrative cases">

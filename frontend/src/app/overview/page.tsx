@@ -9,6 +9,9 @@ import {
   Panel,
   StatusBadge,
 } from "@/components/ui";
+import { ChainStatus } from "@/components/chain-status";
+import { WalletBalanceLookup } from "@/components/wallet-balance-lookup";
+import { ContractLookupPanel } from "@/components/contract-lookup";
 
 export const metadata: Metadata = { title: "Overview" };
 
@@ -84,14 +87,18 @@ export default function OverviewPage() {
           </div>
         </Panel>
         <div className="space-y-5">
-          <Panel title="System posture" subtitle="Chain target · integrations pending">
+          <Panel title="System posture" subtitle="Base Sepolia deployment · public reads">
             <div className="space-y-4 p-5">
-              {[["Network", "Base Sepolia"], ["Chain ID", "84532"], ["Wallet", "Not connected"], ["Contracts", "Not deployed"]].map(([label, value]) => (
+              {[["Network target", "Base Sepolia"], ["Chain ID", "84532"], ["Contracts", "Deployment configured"], ["Enumeration", "Indexer not configured"]].map(([label, value]) => (
                 <div key={label} className="flex items-center justify-between gap-3 border-b border-white/[0.05] pb-3 last:border-0 last:pb-0">
                   <span className="text-xs text-slate-500">{label}</span>
                   <span className="text-right text-xs font-medium text-slate-300">{value}</span>
                 </div>
               ))}
+              <ChainStatus />
+              <p className="text-[10px] leading-5 text-slate-500">
+                Metrics above remain demo data. The deployed contracts do not expose enumerable batch or order totals.
+              </p>
             </div>
           </Panel>
           <Panel title="Latest signal" subtitle="DEMO DATA · illustrative event">
@@ -103,6 +110,27 @@ export default function OverviewPage() {
             />
           </Panel>
         </div>
+      </div>
+      <div className="mt-5">
+        <WalletBalanceLookup />
+      </div>
+      <div className="mt-5 grid gap-5 xl:grid-cols-2">
+        <ContractLookupPanel
+          kind="batch"
+          subtitle="Read a deployed batch record using its bytes32 batch ID."
+        />
+        <ContractLookupPanel
+          kind="custody"
+          subtitle="Read a deployed custody record using its bytes32 unit ID."
+        />
+        <ContractLookupPanel
+          kind="order"
+          subtitle="Read a deployed order using its bytes32 order ID."
+        />
+        <ContractLookupPanel
+          kind="dispute"
+          subtitle="Read a dispute record using its bytes32 order ID."
+        />
       </div>
     </>
   );

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Button, DemoLabel, DemoWarning, PageHeading, Panel } from "@/components/ui";
+import { ContractLookupPanel } from "@/components/contract-lookup";
 import {
   createMerkleBatchPreview,
   type MerkleBatchPreview,
@@ -59,7 +60,7 @@ const CODE39: Record<string, string> = {
 };
 
 function Code39Barcode({ value }: { value: string }) {
-  const text = `*${value}*`;
+  const text = `*${value.toUpperCase()}*`;
   const unit = 2;
   const barRects: Array<{ x: number; width: number }> = [];
   let x = 0;
@@ -113,8 +114,10 @@ export default function BrandWorkspace() {
   const qrPayload = sampleUnit
     ? JSON.stringify({
         v: 1,
+        batchId: sampleUnit.batchId,
         unitId: sampleUnit.unitId,
         secret: sampleUnit.secret,
+        secretHash: sampleUnit.secretHash,
         proof: sampleUnit.proof,
       })
     : "";
@@ -131,6 +134,13 @@ export default function BrandWorkspace() {
       <DemoWarning className="mb-5">
         Unit secrets are generated in this browser session and appear only inside the inner QR preview. This is a demo artifact, not a brand registration.
       </DemoWarning>
+
+      <div className="mb-5">
+        <ContractLookupPanel
+          kind="batch"
+          subtitle="Inspect an actual registered batch by its bytes32 ID. Local previews are not queried."
+        />
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(300px,.8fr)_minmax(0,1.2fr)]">
         <Panel title="Batch configuration" subtitle="Select an issuance run and local quantity">
@@ -178,7 +188,7 @@ export default function BrandWorkspace() {
             </Button>
             <p aria-live="polite" className="text-[11px] leading-5 text-slate-500">
               {isGenerating
-                ? `Creating ${batchSize.toLocaleString()} local unit identifiers, secrets, and SHA-256 leaves.`
+                ? `Creating ${batchSize.toLocaleString()} bytes32 unit identifiers, secrets, and Keccak-256 leaves.`
                 : "Secrets are held in component memory only. They are not uploaded or persisted."}
             </p>
             {error && (
@@ -204,7 +214,7 @@ export default function BrandWorkspace() {
                   </div>
                   <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
                     <p className="text-[10px] uppercase tracking-[0.12em] text-slate-500">Hash function</p>
-                    <p className="mt-2 font-mono text-sm text-cyan-200">SHA-256</p>
+                    <p className="mt-2 font-mono text-sm text-cyan-200">Keccak-256</p>
                   </div>
                 </div>
                 <div className="mt-4">
@@ -242,7 +252,7 @@ export default function BrandWorkspace() {
                       size={88}
                       level="M"
                       fgColor="#071016"
-                      aria-label="Inner QR with local unit ID, secret and Merkle inclusion proof"
+                      aria-label="Inner QR with bytes32 batch ID, unit ID, secret, secret hash and Merkle inclusion proof"
                     />
                     <div className="min-w-0">
                       <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-700">
@@ -295,9 +305,9 @@ export default function BrandWorkspace() {
         {batch ? (
           <div className="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
             <div>
-              <div className="text-[10px] uppercase tracking-[0.16em] text-slate-500">SHA-256 root preview</div>
+              <div className="text-[10px] uppercase tracking-[0.16em] text-slate-500">Solidity-compatible Keccak-256 root</div>
               <div className="mt-2 break-all rounded-md border border-white/[0.06] bg-[#071016] px-3 py-3 font-mono text-[11px] leading-5 text-cyan-200">
-                0x{batch.root}
+                {batch.root}
               </div>
             </div>
             <div className="flex items-center gap-2 text-xs text-emerald-300">

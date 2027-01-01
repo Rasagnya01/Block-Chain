@@ -433,6 +433,58 @@ async function run() {
   });
 
   // ---------------------------------------------------------------------------
+  // STEP 6b — Counterfeit Claim Path on POST /api/relay-claim
+  // (a) Malformed proof -> HTTP 400 (no state change)
+  // (b) Invalid Merkle proof on settled orderGenuine -> HTTP 500 revert (no state change)
+  // (c) Wrong secret on non-existent order -> HTTP 500 revert (no state change)
+  // (d) Live COUNTERFEIT_DETECTED on a fresh LOCKED order (ephemeral rogue seller)
+  // ---------------------------------------------------------------------------
+  const orderGenBeforeBad = await publicClient.readContract({
+    address: CONTRACTS.EscrowSlashVault.address,
+    abi: CONTRACTS.EscrowSlashVault.abi,
+    functionName: "getOrder",
+    args: [orderGenuine],
+  });
+  const badMalformedRes = await postJson("/api/relay-claim", {
+    orderId: orderGenuine,
+    batchId,
+    unitId: unitGenuine,
+    secret: "not-a-bytes32-secret",
+    proof: ["0xbad"],
+  });
+  assert.equal(badMalformedRes.httpStatus, 400, JSON.stringify(badMalformedRes.data));
+
+  const badInvalidProofSettledRes = await postJson("/api/relay-claim", {
+    orderId: orderGenuine,
+    batchId,
+    unitId: unitGenuine,
+    secret: secretGenuine,
+    proof: [freshBytes32("E2E-FAKE-PROOF")],
+  });
+  assert.equal(badInvalidProofSettledRes.httpStatus, 500, JSON.stringify(badInvalidProofSettledRes.data));
+
+  const fakeOrderId = freshBytes32("E2E-MISSING-ORDER");
+  const badWrongSecretMissingRes = await postJson("/api/relay-claim", {
+    orderId: fakeOrderId,
+    batchId,
+    unitId: unitGenuine,
+    secret: freshBytes32("E2E-WRONG-SECRET"),
+    proof: tree.proofs[0],
+  });
+  assert.equal(badWrongSecretMissingRes.httpStatus, 500, JSON.stringify(badWrongSecretMissingRes.data));
+
+  const orderGenAfterBad = await publicClient.readContract({
+    address: CONTRACTS.EscrowSlashVault.address,
+    abi: CONTRACTS.EscrowSlashVault.abi,
+    functionName: "getOrder",
+    args: [orderGenuine],
+  });
+  assert.equal(Number(orderGenBeforeBad.status), Number(orderGenAfterBad.status));
+  recordStep("6b. Counterfeit HTTP Error Paths (no state change)", "PASS", {
+    note: `malformed=${badMalformedRes.httpStatus}, invalidProofOnSettled=${badInvalidProofSettledRes.httpStatus}, wrongSecretOnMissing=${badWrongSecretMissingRes.httpStatus}`,
+  });
+
+  // ---------------------------------------------------------------------------
   // STEP 7 — Quarantine Enforcement (Negative Test)
   // ---------------------------------------------------------------------------
   const freshBinStatus = await publicClient.readContract({
@@ -522,6 +574,23 @@ async function run() {
     note: `cid=${evidence.uri}`,
   });
 
+  // Explicit before-Vote-1 read
+  const disputeBeforeV1 = await publicClient.readContract({
+    address: CONTRACTS.EscrowSlashVault.address,
+    abi: CONTRACTS.EscrowSlashVault.abi,
+    functionName: "getDispute",
+    args: [orderDispute],
+  });
+  const orderBeforeV1 = await publicClient.readContract({
+    address: CONTRACTS.EscrowSlashVault.address,
+    abi: CONTRACTS.EscrowSlashVault.abi,
+    functionName: "getOrder",
+    args: [orderDispute],
+  });
+  assert.equal(Number(disputeBeforeV1.votesForBuyer), 0);
+  assert.equal(disputeBeforeV1.resolved, false);
+  assert.equal(Number(orderBeforeV1.status), 5); // DISPUTED
+
   // Vote #1 via POST /api/arbiter-vote (relayer ARBITER_ROLE)
   const vote1Res = await postJson("/api/arbiter-vote", {
     orderId: orderDispute,
@@ -529,12 +598,45 @@ async function run() {
   });
   assert.equal(vote1Res.httpStatus, 200, JSON.stringify(vote1Res.data));
   assert.equal(vote1Res.data.ok, true);
+
+  // Explicit after-Vote-1 read (MUST NOT yet be resolved)
+  const [disputeAfterV1, orderAfterV1, votedA1AfterV1, votedA2AfterV1] = await Promise.all([
+    publicClient.readContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "getDispute",
+      args: [orderDispute],
+    }),
+    publicClient.readContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "getOrder",
+      args: [orderDispute],
+    }),
+    publicClient.readContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "hasVoted",
+      args: [orderDispute, relayerAcct.address],
+    }),
+    publicClient.readContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "hasVoted",
+      args: [orderDispute, arbiter2Acct.address],
+    }),
+  ]);
+  assert.equal(Number(disputeAfterV1.votesForBuyer), 1);
+  assert.equal(disputeAfterV1.resolved, false, "Dispute must NOT be resolved after only 1 vote");
+  assert.equal(Number(orderAfterV1.status), 5, "Order must remain DISPUTED (5) after 1 vote");
+  assert.equal(votedA1AfterV1, true);
+  assert.equal(votedA2AfterV1, false);
   recordStep("8b. POST /api/arbiter-vote (Arbiter #1 -> Buyer)", "PASS", {
     txHash: vote1Res.data.txHash,
     url: vote1Res.data.basescanUrl,
     blockNumber: vote1Res.data.blockNumber,
     gasUsed: vote1Res.data.gasUsed,
-    note: `events=${vote1Res.data.events.map((e) => e.eventName).join(",")}`,
+    note: `votesForBuyer=${disputeAfterV1.votesForBuyer}, resolved=${disputeAfterV1.resolved}, status=${orderAfterV1.status} (DISPUTED), events=${vote1Res.data.events.map((e) => e.eventName).join(",")}`,
   });
 
   // Vote #2 via ephemeral arbiter2 -> triggers 2-of-3 quorum resolution
@@ -547,12 +649,39 @@ async function run() {
   const vote2Rc = await waitTx(publicClient, vote2Hash);
   const vote2Events = decodeProofBinLogs(vote2Rc.logs);
   assert.ok(vote2Events.some((e) => e.eventName === "DisputeResolved"));
+
+  // Explicit after-Vote-2 read (MUST be resolved)
+  const [disputeAfterV2, orderAfterV2, votedA2AfterV2] = await Promise.all([
+    publicClient.readContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "getDispute",
+      args: [orderDispute],
+    }),
+    publicClient.readContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "getOrder",
+      args: [orderDispute],
+    }),
+    publicClient.readContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "hasVoted",
+      args: [orderDispute, arbiter2Acct.address],
+    }),
+  ]);
+  assert.equal(Number(disputeAfterV2.votesForBuyer), 2);
+  assert.equal(disputeAfterV2.resolved, true);
+  assert.equal(disputeAfterV2.favorBuyer, true);
+  assert.equal(Number(orderAfterV2.status), 6); // RESOLVED
+  assert.equal(votedA2AfterV2, true);
   recordStep("8c. EscrowSlashVault.voteOnDispute (Arbiter #2 Quorum)", "PASS", {
     txHash: vote2Hash,
     url: basescanTxUrl(vote2Hash),
     blockNumber: vote2Rc.blockNumber.toString(),
     gasUsed: vote2Rc.gasUsed.toString(),
-    note: `events=${vote2Events.map((e) => e.eventName).join(",")}`,
+    note: `votesForBuyer=${disputeAfterV2.votesForBuyer}, resolved=${disputeAfterV2.resolved}, favorBuyer=${disputeAfterV2.favorBuyer}, status=${orderAfterV2.status} (RESOLVED), events=${vote2Events.map((e) => e.eventName).join(",")}`,
   });
 
   // ---------------------------------------------------------------------------

@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+:root {
+  --background: #071016;
+  --foreground: #e2e8f0;
+  --surface: #0b1821;
+  --surface-raised: #0e1e29;
+  --line: rgba(226, 232, 240, 0.08);
+  --muted: #7d8b98;
+  --accent: #67e8f9;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background:
+    radial-gradient(ellipse at 72% -22%, rgba(14, 116, 144, 0.12), transparent 48%),
+    var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  min-width: 320px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+textarea,
+select {
+  accent-color: #67e8f9;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+::selection {
+  background: rgba(34, 211, 238, 0.22);
+  color: #ecfeff;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.print-only-label {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  body {
+    background: white !important;
+    color: #071016 !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .print-only-label,
+  .print-only-label * {
+    visibility: visible !important;
+  }
+
+  .print-only-label {
+    display: block !important;
+    position: fixed;
+    inset: 0;
+    padding: 24px;
+  }
+}

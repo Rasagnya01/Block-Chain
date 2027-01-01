@@ -15,6 +15,7 @@ import {
   Store,
   Zap,
 } from "lucide-react";
+import { formatUnits } from "viem";
 import demoTxsJson from "../../../../contracts/deployments/demo-txs.json";
 import { Button, PageHeading, Panel, StatusBadge } from "@/components/ui";
 import type { DecodedProofBinEvent } from "@/lib/relayer";
@@ -82,6 +83,30 @@ function shortHash(hash: string): string {
   return hash.length > 14 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash;
 }
 
+function formatUsdcRaw(raw: string | number | boolean | null | undefined): string | null {
+  if (raw === null || raw === undefined || raw === false || raw === true) return null;
+  try {
+    const formatted = formatUnits(BigInt(String(raw)), 6);
+    return formatted.includes(".") ? formatted.replace(/\.?0+$/, "") : formatted;
+  } catch {
+    return null;
+  }
+}
+
+function findLatestEvent(
+  txs: readonly SimTx[],
+  eventName: string,
+): DecodedProofBinEvent | null {
+  for (let i = txs.length - 1; i >= 0; i -= 1) {
+    const events = txs[i].events;
+    if (!events) continue;
+    for (let j = events.length - 1; j >= 0; j -= 1) {
+      if (events[j].eventName === eventName) return events[j];
+    }
+  }
+  return null;
+}
+
 export default function AttackWorkspace() {
   const [relayerConfigured, setRelayerConfigured] = useState<boolean | null>(null);
   const [mode, setMode] = useState<"live" | "replay">("replay");
@@ -125,21 +150,47 @@ export default function AttackWorkspace() {
       ? stepIndex >= 3
       : replayIndex >= 5;
 
+  const visibleTxs = useMemo(
+    () => (mode === "live" ? liveTxs : PRESEEDED_TXS.slice(0, replayIndex)),
+    [mode, liveTxs, replayIndex],
+  );
+
+  const slashMetrics = useMemo(() => {
+    const sellerSlashedEvent = findLatestEvent(visibleTxs, "SellerSlashed");
+    const fraudEvent = findLatestEvent(visibleTxs, "FraudSlashTriggered");
+    const slashedFromEvent = formatUsdcRaw(sellerSlashedEvent?.args.sellerSlashAmount);
+    const compFromEvent =
+      formatUsdcRaw(sellerSlashedEvent?.args.totalCompensation) ?? slashedFromEvent;
+    const refundFromEvent = formatUsdcRaw(fraudEvent?.args.refundAmount);
+    return {
+      slashedUsdc: slashedFromEvent,
+      compensationUsdc: compFromEvent,
+      refundUsdc: refundFromEvent,
+    };
+  }, [visibleTxs]);
+
   const rogueBondBefore = mode === "live" ? Number(demoState?.rogueBondBeforeUsdc ?? 500) : 500;
+  const parsedSlashedNum =
+    slashMetrics.slashedUsdc !== null ? Number(slashMetrics.slashedUsdc) : null;
   const rogueBondAfter =
     mode === "live"
       ? demoState?.rogueBondAfterUsdc !== null && demoState?.rogueBondAfterUsdc !== undefined
         ? Number(demoState.rogueBondAfterUsdc)
-        : rogueBondBefore
+        : isQuarantined && parsedSlashedNum !== null
+          ? Math.max(0, rogueBondBefore - parsedSlashedNum)
+          : rogueBondBefore
       : isQuarantined
         ? 480
         : 500;
   const bondPct = rogueBondBefore > 0 ? Math.max(0, Math.min(100, (rogueBondAfter / rogueBondBefore) * 100)) : 100;
 
-  const visibleTxs = useMemo(
-    () => (mode === "live" ? liveTxs : PRESEEDED_TXS.slice(0, replayIndex)),
-    [mode, liveTxs, replayIndex],
-  );
+  const displaySlashed =
+    mode === "live"
+      ? slashMetrics.slashedUsdc ??
+        (isQuarantined ? String(Math.max(0, rogueBondBefore - rogueBondAfter)) : null)
+      : "20";
+  const displayComp = mode === "live" ? slashMetrics.compensationUsdc ?? displaySlashed : "20";
+  const displayRefund = mode === "live" ? slashMetrics.refundUsdc ?? "100" : "100";
 
   const runLiveStep = async (step: DemoStepName | "full-simulation") => {
     setBusy(true);
@@ -441,7 +492,11 @@ export default function AttackWorkspace() {
                     Rogue Seller Bond
                   </span>
                   <span className="font-mono text-[10px] text-red-200">
-                    {isQuarantined ? "−20 USDC slashed" : "Staked"}
+                    {isQuarantined
+                      ? displaySlashed
+                        ? `−${displaySlashed} USDC slashed`
+                        : "Slashed"
+                      : "Staked"}
                   </span>
                 </div>
                 <p className="mt-2 font-mono text-lg font-semibold text-white">
@@ -523,7 +578,7 @@ export default function AttackWorkspace() {
                 </div>
                 <p className="mt-2 text-xs text-slate-200">
                   {isQuarantined
-                    ? "100 USDC refunded + 20 USDC slash comp"
+                    ? `${displayRefund} USDC refunded${displayComp ? ` + ${displayComp} USDC slash comp` : ""}`
                     : "Cloned secret awaiting nullifier check"}
                 </p>
                 <p className="mt-1 font-mono text-[9px] text-slate-500">Auto-refund + Bin quarantine</p>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Hex } from "viem";
 import { BYTES32_PATTERN } from "@/lib/chain-config";
+import { classifyContractError } from "@/lib/contract-errors";
 import { CONTRACTS } from "@/lib/contracts";
 import {
   basescanTxUrl,
@@ -85,7 +86,12 @@ export async function POST(request: Request) {
     relayerPrivateKey = getRelayerPrivateKey();
   } catch (cause) {
     return NextResponse.json(
-      { ok: false, error: sanitizeErrorMessage(cause) },
+      {
+        ok: false,
+        error: sanitizeErrorMessage(cause),
+        errorName: "RELAYER_NOT_CONFIGURED",
+        hint: "Set RELAYER_PRIVATE_KEY in frontend/.env.local (or deployment environment variables) with a funded RELAYER_ROLE key.",
+      },
       { status: 500 },
     );
   }
@@ -93,6 +99,14 @@ export async function POST(request: Request) {
   try {
     const publicClient = getBaseSepoliaPublicClient();
     const { walletClient, account } = getWalletClientForKey(relayerPrivateKey);
+
+    await publicClient.simulateContract({
+      address: CONTRACTS.EscrowSlashVault.address,
+      abi: CONTRACTS.EscrowSlashVault.abi,
+      functionName: "confirmDeliveryWithScan",
+      args: [orderId, batchId, secretHash, proof],
+      account,
+    });
 
     const txHash = await walletClient.writeContract({
       address: CONTRACTS.EscrowSlashVault.address,
@@ -129,9 +143,15 @@ export async function POST(request: Request) {
       events,
     });
   } catch (cause) {
+    const classified = classifyContractError(cause, sanitizeErrorMessage);
     return NextResponse.json(
-      { ok: false, error: sanitizeErrorMessage(cause) },
-      { status: 500 },
+      {
+        ok: false,
+        error: classified.error,
+        errorName: classified.errorName,
+        hint: classified.hint,
+      },
+      { status: classified.httpStatus },
     );
   }
 }

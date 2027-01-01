@@ -1,0 +1,22 @@
+flowchart TD
+    B["Brand: Register Batch (1 Merkle Root = 10,000+ Units)"] -->|"Commits merkleRoot + encryptedManifestCid"| BR["BatchRegistry.sol"]
+    B -->|"Prints Dual Labels (Outer unitId + Inner Split-Secret QR)"| W
+
+    W["Warehouse: Blind EIP-712 Intake (No Inner Secret Access)"] -->|"Reverts on DuplicateUnitIdCollision"| CA["CustodyAttestor.sol"]
+    S1["Genuine Seller: Stakes MockUSDC Bond (10%-20%)"] -->|"depositSellerBond()"| CA
+    S2["Rogue Seller: Stakes MockUSDC Bond in Shared Bin #402"] -->|"depositSellerBond()"| CA
+
+    Buyer["Buyer: Locks Payment in Return-Window Escrow"] -->|"createOrder()"| EV["EscrowSlashVault.sol"]
+    Buyer -->|"Scans Inner QR Upon Delivery"| Relayer["Gasless Relayer (RELAYER_ROLE)"]
+    Relayer -->|"confirmDeliveryWithScan()"| EV
+    EV -->|"verifyAndClaim() + Nullifier Check"| BR
+
+    BR -->|"VERIFIED_GENUINE (First Claim)"| EV
+    EV -->|"80%/90% Instant Payout + 20%/10% Return Reserve"| SellerPay["Pending Seller Withdrawals"]
+    EV -->|"After returnWindow (No Dispute)"| Release["releaseReturnReserve() + Reputation Upgrade"]
+    EV -->|"openDamageDispute() + 5% Bond"| Arbiters["2-of-3 Arbiter Quorum (voteOnDispute)"]
+
+    BR -->|"CLONE_DETECTED / COUNTERFEIT_DETECTED"| EV
+    EV -->|"100% Refund + freezeBinAndSlash()"| CA
+    CA -->|"Blast-Radius Quarantine: Flags Rogue Units Only"| Quarantine["Bin #402 Quarantined (Genuine Units Safe)"]
+    CA -->|"Slashes Rogue Bond (+ Warehouse Bond at Threshold)"| VictimComp["Buyer Pull Compensation (withdraw)"]

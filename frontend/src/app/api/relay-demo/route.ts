@@ -15,6 +15,8 @@ import {
   type DecodedProofBinEvent,
 } from "@/lib/relayer";
 
+export const maxDuration = 60;
+
 type DemoStepName =
   | "setup-batch"
   | "intake-genuine"

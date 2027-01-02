@@ -35,6 +35,7 @@ import {
   buildFaucetCall,
   checkOrderPrerequisites,
   generateOrderId,
+  getOrderWalletRoleGuard,
   type OrderPrerequisitesResult,
 } from "@/lib/order-creation";
 import type { DecodedProofBinEvent } from "@/lib/relayer";
@@ -514,9 +515,11 @@ export default function BuyerWorkspace() {
     }
   };
 
-  const isConnectedAsSeller =
-    Boolean(address && liveScanResult?.seller) &&
-    address!.toLowerCase() === liveScanResult!.seller.toLowerCase();
+  const walletGuard = getOrderWalletRoleGuard(
+    address,
+    liveScanResult?.seller,
+    prereqs?.hasSufficientSellerBond ?? true,
+  );
 
   return (
     <>
@@ -851,6 +854,15 @@ export default function BuyerWorkspace() {
                     </ul>
                   )}
 
+                  {walletGuard.bondInstruction && (
+                    <p
+                      role="note"
+                      className="rounded border border-cyan-400/20 bg-cyan-400/[0.05] px-3 py-2 text-[11px] leading-5 text-cyan-100"
+                    >
+                      {walletGuard.bondInstruction}
+                    </p>
+                  )}
+
                   <div className="flex flex-wrap gap-2">
                     <Button
                       type="button"
@@ -861,12 +873,12 @@ export default function BuyerWorkspace() {
                       {orderBusy === "faucet" && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
                       Mint MockUSDC
                     </Button>
-                    {!prereqs.hasSufficientSellerBond && isConnectedAsSeller && (
+                    {!prereqs.hasSufficientSellerBond && (
                       <>
                         <Button
                           type="button"
                           variant="secondary"
-                          disabled={!isOnBaseSepolia || orderBusy !== ""}
+                          disabled={!isOnBaseSepolia || !walletGuard.canDepositSellerBond || orderBusy !== ""}
                           onClick={handleApproveSellerBond}
                         >
                           {orderBusy === "approveBond" && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
@@ -875,7 +887,7 @@ export default function BuyerWorkspace() {
                         <Button
                           type="button"
                           variant="secondary"
-                          disabled={!isOnBaseSepolia || orderBusy !== ""}
+                          disabled={!isOnBaseSepolia || !walletGuard.canDepositSellerBond || orderBusy !== ""}
                           onClick={handleDepositSellerBond}
                         >
                           {orderBusy === "depositBond" && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
@@ -887,7 +899,7 @@ export default function BuyerWorkspace() {
                       <Button
                         type="button"
                         variant="secondary"
-                        disabled={!isOnBaseSepolia || orderBusy !== ""}
+                        disabled={!isOnBaseSepolia || !walletGuard.canCreateOrder || orderBusy !== ""}
                         onClick={handleApproveVault}
                       >
                         {orderBusy === "approveVault" && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
@@ -896,7 +908,7 @@ export default function BuyerWorkspace() {
                     )}
                     <Button
                       type="button"
-                      disabled={!isOnBaseSepolia || !prereqs.ready || orderBusy !== ""}
+                      disabled={!isOnBaseSepolia || !walletGuard.canCreateOrder || !prereqs.ready || orderBusy !== ""}
                       onClick={handleCreateOrder}
                     >
                       {orderBusy === "createOrder" && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
@@ -1004,50 +1016,70 @@ export default function BuyerWorkspace() {
               </div>
             )}
 
-            {claimResult && (
-              <div
-                className={`space-y-3 rounded-xl border p-4 text-xs ${
-                  claimResult.status === "VERIFIED_GENUINE"
-                    ? "border-emerald-400/25 bg-emerald-400/[0.06] text-emerald-100"
-                    : "border-red-400/30 bg-red-400/[0.06] text-red-100"
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <StatusBadge
-                    status={claimResult.status ?? "CONFIRMED"}
-                    tone={claimResult.status === "VERIFIED_GENUINE" ? "green" : "red"}
-                  />
-                  {claimResult.basescanUrl && (
-                    <a
-                      href={claimResult.basescanUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-mono text-[11px] underline"
-                    >
-                      BaseScan Receipt
-                      <ExternalLink aria-hidden="true" className="size-3" />
-                    </a>
+            {claimResult && (() => {
+              const status = claimResult.status ?? "CONFIRMED";
+              const isGenuine = status === "VERIFIED_GENUINE";
+              const isConfirmedOnly = status === "CONFIRMED";
+              const isClone = status === "CLONE_DETECTED";
+              const cardClasses = isGenuine
+                ? "border-emerald-400/25 bg-emerald-400/[0.06] text-emerald-100"
+                : isConfirmedOnly
+                  ? "border-cyan-400/25 bg-cyan-400/[0.06] text-cyan-100"
+                  : isClone
+                    ? "border-amber-400/30 bg-amber-400/[0.06] text-amber-100"
+                    : "border-red-400/30 bg-red-400/[0.06] text-red-100";
+              const badgeStatus = isGenuine
+                ? "VERIFIED_GENUINE"
+                : isConfirmedOnly
+                  ? "Transaction Confirmed On-Chain"
+                  : isClone
+                    ? "CLONE_DETECTED"
+                    : "COUNTERFEIT_DETECTED";
+              const badgeTone = isGenuine
+                ? "green"
+                : isConfirmedOnly
+                  ? "cyan"
+                  : isClone
+                    ? "amber"
+                    : "red";
+              const description = isGenuine
+                ? "Verified genuine on-chain. Instant payout (80% STANDARD / 90% TRUSTED) credited to seller; reserve unlocks after the 60s return window."
+                : isConfirmedOnly
+                  ? "Transaction confirmed on Base Sepolia. Inspect the BaseScan receipt and decoded events below for the exact contract outcome."
+                  : isClone
+                    ? "Cloned secret detected. Buyer refunded 100%, rogue seller bond slashed, and warehouse bin quarantined."
+                    : "Counterfeit proof detected (invalid Merkle proof). Buyer refunded 100%, seller bond slashed, and warehouse bin quarantined.";
+
+              return (
+                <div className={`space-y-3 rounded-xl border p-4 text-xs ${cardClasses}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <StatusBadge status={badgeStatus} tone={badgeTone} />
+                    {claimResult.basescanUrl && (
+                      <a
+                        href={claimResult.basescanUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-mono text-[11px] underline"
+                      >
+                        BaseScan Receipt
+                        <ExternalLink aria-hidden="true" className="size-3" />
+                      </a>
+                    )}
+                  </div>
+                  <p>{description}</p>
+                  {claimResult.gasUsed && (
+                    <p className="font-mono text-[10px] opacity-80">
+                      Block {claimResult.blockNumber} · {Number(claimResult.gasUsed).toLocaleString()} gas
+                    </p>
+                  )}
+                  {claimResult.events && claimResult.events.length > 0 && (
+                    <p className="font-mono text-[10px] opacity-80">
+                      Events: {claimResult.events.map((e) => e.eventName).join(", ")}
+                    </p>
                   )}
                 </div>
-                <p>
-                  {claimResult.status === "VERIFIED_GENUINE"
-                    ? "Verified genuine on-chain. Instant payout (80% STANDARD / 90% TRUSTED) credited to seller; reserve unlocks after the 60s return window."
-                    : claimResult.status === "CLONE_DETECTED"
-                      ? "Cloned secret detected. Buyer refunded 100%, rogue seller bond slashed, and warehouse bin quarantined."
-                      : "Counterfeit proof detected. Buyer refunded 100%, seller bond slashed, and warehouse bin quarantined."}
-                </p>
-                {claimResult.gasUsed && (
-                  <p className="font-mono text-[10px] opacity-80">
-                    Block {claimResult.blockNumber} · {Number(claimResult.gasUsed).toLocaleString()} gas
-                  </p>
-                )}
-                {claimResult.events && claimResult.events.length > 0 && (
-                  <p className="font-mono text-[10px] opacity-80">
-                    Events: {claimResult.events.map((e) => e.eventName).join(", ")}
-                  </p>
-                )}
-              </div>
-            )}
+              );
+            })()}
           </div>
         </Panel>
       </div>

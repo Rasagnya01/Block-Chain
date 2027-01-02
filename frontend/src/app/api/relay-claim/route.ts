@@ -9,6 +9,7 @@ import {
   parseProofField,
   verifyOptionalUnitIdMatchesOrder,
 } from "@/lib/relay-claim-validation";
+import { createSlidingWindowLimiter, extractClientIp } from "@/lib/rate-limit";
 import {
   basescanTxUrl,
   decodeProofBinLogs,
@@ -19,6 +20,16 @@ import {
   isRelayerConfigured,
   sanitizeErrorMessage,
 } from "@/lib/relayer";
+
+const claimIpLimiter = createSlidingWindowLimiter({
+  maxRequests: 10,
+  windowMs: 60 * 1000, // 10 requests per IP per 60s
+});
+
+const claimOrderCooldown = createSlidingWindowLimiter({
+  maxRequests: 1,
+  windowMs: 10 * 1000, // 10s cooldown per orderId
+});
 
 interface RelayClaimBody {
   orderId?: unknown;
@@ -39,6 +50,22 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const clientIp = extractClientIp(request.headers);
+  const ipDecision = claimIpLimiter.check(clientIp);
+  if (!ipDecision.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Too many gasless claim requests from this IP. Retry in ${ipDecision.retryAfterSeconds}s.`,
+        retryAfterSeconds: ipDecision.retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(ipDecision.retryAfterSeconds) },
+      },
+    );
+  }
+
   const declaredLength = request.headers.get("content-length");
   if (declaredLength && Number(declaredLength) > MAX_RELAY_CLAIM_BODY_BYTES) {
     return NextResponse.json(
@@ -103,6 +130,21 @@ export async function POST(request: Request) {
         hint: "Provide bytes32 hex IDs, a secret or secretHash, and a proof array of at most 32 bytes32 hashes.",
       },
       { status: 400 },
+    );
+  }
+
+  const orderDecision = claimOrderCooldown.check(orderId);
+  if (!orderDecision.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Duplicate claim attempt for this orderId. Wait ${orderDecision.retryAfterSeconds}s before retrying.`,
+        retryAfterSeconds: orderDecision.retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(orderDecision.retryAfterSeconds) },
+      },
     );
   }
 

@@ -364,3 +364,42 @@ export function buildCreateOrderCall(params: {
     args: [orderId, unitId, seller, params.amountUsdc6] as const,
   };
 }
+
+export interface OrderWalletRoleGuard {
+  isConnectedAsSeller: boolean;
+  canDepositSellerBond: boolean;
+  canCreateOrder: boolean;
+  bondInstruction: string | null;
+}
+
+/**
+ * Pure guard enforcing distinct Seller vs. Buyer wallet roles:
+ * - `CustodyAttestor.depositSellerBond()` credits `msg.sender`, so only the Seller wallet can deposit.
+ * - `EscrowSlashVault.createOrder()` rejects `seller == msg.sender`, so only a distinct Buyer wallet can order.
+ */
+export function getOrderWalletRoleGuard(
+  connectedAddress: string | null | undefined,
+  sellerAddress: string | null | undefined,
+  hasSufficientSellerBond: boolean,
+): OrderWalletRoleGuard {
+  const conn = connectedAddress?.trim().toLowerCase() ?? "";
+  const seller = sellerAddress?.trim().toLowerCase() ?? "";
+  const isConnectedAsSeller = Boolean(conn && seller && conn === seller);
+  const canDepositSellerBond = Boolean(isConnectedAsSeller && !hasSufficientSellerBond);
+  const canCreateOrder = Boolean(conn && seller && !isConnectedAsSeller);
+
+  let bondInstruction: string | null = null;
+  if (!hasSufficientSellerBond && !isConnectedAsSeller && sellerAddress) {
+    bondInstruction = `Connected wallet is the Buyer. Switch to the Seller wallet (${sellerAddress}) to approve CustodyAttestor and deposit the required seller bond.`;
+  } else if (isConnectedAsSeller) {
+    bondInstruction =
+      "Connected wallet is the Seller. Switch to a distinct Buyer wallet to approve EscrowSlashVault and create the live order.";
+  }
+
+  return {
+    isConnectedAsSeller,
+    canDepositSellerBond,
+    canCreateOrder,
+    bondInstruction,
+  };
+}

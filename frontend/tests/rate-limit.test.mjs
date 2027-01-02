@@ -90,6 +90,31 @@ test("per-orderId cooldown and global cooldown reject bursts until elapsed", () 
   assert.equal(globalCd.check().allowed, true);
 });
 
+test("peek does not consume quota so invalid attempts never block a subsequent valid claim", () => {
+  let clock = 2_000_000;
+  const orderCooldown = createSlidingWindowLimiter({
+    maxRequests: 1,
+    windowMs: 10_000,
+    now: () => clock,
+  });
+
+  // Simulate repeated invalid/malformed attempts that only peek (never consume)
+  assert.equal(orderCooldown.peek("0xorder-abc").allowed, true);
+  assert.equal(orderCooldown.peek("0xorder-abc").allowed, true);
+  assert.equal(orderCooldown.peek("0xorder-abc").allowed, true);
+
+  // Subsequent valid claim submission succeeds and consumes the cooldown slot
+  assert.equal(orderCooldown.consume("0xorder-abc").allowed, true);
+
+  // Duplicate retry within 10s is now blocked on both peek() and consume()
+  const blockedPeek = orderCooldown.peek("0xorder-abc");
+  assert.equal(blockedPeek.allowed, false);
+  assert.equal(blockedPeek.retryAfterSeconds, 10);
+
+  clock += 10_001;
+  assert.equal(orderCooldown.peek("0xorder-abc").allowed, true);
+});
+
 test("getOrderWalletRoleGuard strictly separates Buyer vs Seller bond deposit actions", () => {
   const seller = "0x974217D49327D834310C840aDeAAb189EAB57BF7";
   const buyer = "0xd491558Fbdc5A014BA06809Ba0461ab7b139BdF1";

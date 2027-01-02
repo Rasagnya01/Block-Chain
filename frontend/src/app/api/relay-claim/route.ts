@@ -133,21 +133,6 @@ export async function POST(request: Request) {
     );
   }
 
-  const orderDecision = claimOrderCooldown.check(orderId);
-  if (!orderDecision.allowed) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: `Duplicate claim attempt for this orderId. Wait ${orderDecision.retryAfterSeconds}s before retrying.`,
-        retryAfterSeconds: orderDecision.retryAfterSeconds,
-      },
-      {
-        status: 429,
-        headers: { "Retry-After": String(orderDecision.retryAfterSeconds) },
-      },
-    );
-  }
-
   let relayerPrivateKey: Hex;
   try {
     relayerPrivateKey = getRelayerPrivateKey();
@@ -200,6 +185,24 @@ export async function POST(request: Request) {
       account,
     });
 
+    // Only enforce & consume the per-orderId cooldown after ALL validation
+    // (payload, unitId match, and dry-run simulation) succeeds, so malformed
+    // or invalid attempts can never block a legitimate claim for 10s.
+    const orderDecision = claimOrderCooldown.peek(orderId);
+    if (!orderDecision.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Duplicate claim attempt for this orderId. Wait ${orderDecision.retryAfterSeconds}s before retrying.`,
+          retryAfterSeconds: orderDecision.retryAfterSeconds,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(orderDecision.retryAfterSeconds) },
+        },
+      );
+    }
+
     const txHash = await walletClient.writeContract({
       address: CONTRACTS.EscrowSlashVault.address,
       abi: CONTRACTS.EscrowSlashVault.abi,
@@ -207,6 +210,7 @@ export async function POST(request: Request) {
       args: [orderId, batchId, secretHash, proof],
       account,
     });
+    claimOrderCooldown.consume(orderId);
 
     const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
     const events = decodeProofBinLogs(receipt.logs);

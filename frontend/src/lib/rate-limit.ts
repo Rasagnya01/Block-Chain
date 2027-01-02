@@ -60,7 +60,11 @@ export function constantTimeEqual(a: string, b: string): boolean {
 
 /**
  * In-memory sliding-window per-key rate limiter.
- * Note: Per-instance on serverless platforms; effective against burst/repeat abuse.
+ *
+ * Scope note: State lives in process memory, so on serverless platforms (e.g. Vercel)
+ * limits apply per warm function instance rather than globally across all regions/instances.
+ * This keeps the hackathon deployment zero-dependency; for globally shared multi-region
+ * enforcement in production, swap the backing store for Upstash Redis or Vercel KV.
  */
 export function createSlidingWindowLimiter(options: SlidingWindowOptions) {
   const { maxRequests, windowMs, now = () => Date.now() } = options;
@@ -78,29 +82,45 @@ export function createSlidingWindowLimiter(options: SlidingWindowOptions) {
     return active;
   };
 
+  const evaluate = (active: number[], currentTime: number): RateLimitDecision => {
+    if (active.length >= maxRequests) {
+      const oldest = active[0];
+      const retryMs = Math.max(0, oldest + windowMs - currentTime);
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds: Math.max(1, Math.ceil(retryMs / 1000)),
+      };
+    }
+    return {
+      allowed: true,
+      remaining: Math.max(0, maxRequests - active.length - 1),
+      retryAfterSeconds: 0,
+    };
+  };
+
   return {
-    check(key: string): RateLimitDecision {
+    /** Non-mutating check: inspects whether a request would be allowed without consuming quota. */
+    peek(key: string): RateLimitDecision {
       const normalizedKey = key.trim().toLowerCase() || "unknown";
       const currentTime = now();
       const active = prune(normalizedKey, currentTime);
-
-      if (active.length >= maxRequests) {
-        const oldest = active[0];
-        const retryMs = Math.max(0, oldest + windowMs - currentTime);
-        return {
-          allowed: false,
-          remaining: 0,
-          retryAfterSeconds: Math.max(1, Math.ceil(retryMs / 1000)),
-        };
-      }
-
+      return evaluate(active, currentTime);
+    },
+    /** Consumes one quota slot for `key` (call only after validation passes). */
+    consume(key: string): RateLimitDecision {
+      const normalizedKey = key.trim().toLowerCase() || "unknown";
+      const currentTime = now();
+      const active = prune(normalizedKey, currentTime);
+      const decision = evaluate(active, currentTime);
+      if (!decision.allowed) return decision;
       active.push(currentTime);
       buckets.set(normalizedKey, active);
-      return {
-        allowed: true,
-        remaining: Math.max(0, maxRequests - active.length),
-        retryAfterSeconds: 0,
-      };
+      return decision;
+    },
+    /** Convenience alias for `consume(key)`. */
+    check(key: string): RateLimitDecision {
+      return this.consume(key);
     },
     reset(key?: string): void {
       if (key === undefined) {

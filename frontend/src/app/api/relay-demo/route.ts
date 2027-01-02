@@ -4,6 +4,12 @@ import { CONTRACTS } from "@/lib/contracts";
 import { signIntakeWithPrivateKey } from "@/lib/eip712";
 import { computeLeaf, hashPair } from "@/lib/merkle";
 import {
+  constantTimeEqual,
+  createGlobalCooldownLimiter,
+  createSlidingWindowLimiter,
+  extractClientIp,
+} from "@/lib/rate-limit";
+import {
   basescanTxUrl,
   decodeProofBinLogs,
   deriveDemoSubAccounts,
@@ -14,6 +20,17 @@ import {
   sanitizeErrorMessage,
   type DecodedProofBinEvent,
 } from "@/lib/relayer";
+
+export const maxDuration = 60;
+
+const demoIpLimiter = createSlidingWindowLimiter({
+  maxRequests: 2,
+  windowMs: 5 * 60 * 1000, // 2 requests per IP per 5 minutes
+});
+
+const fullSimulationCooldown = createGlobalCooldownLimiter({
+  cooldownMs: 15 * 1000, // 15s global cooldown between full-simulation runs
+});
 
 type DemoStepName =
   | "setup-batch"
@@ -316,6 +333,46 @@ async function ensureSubActorFundingAndBonds(
 }
 
 export async function POST(request: Request) {
+  if (process.env.DISABLE_LIVE_DEMO === "true") {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Live demo simulation is disabled on this deployment. Switch to Demo Replay Data to inspect verified SeedDemo BaseScan transactions.",
+      },
+      { status: 403 },
+    );
+  }
+
+  const demoSecret = process.env.RELAY_DEMO_SECRET?.trim();
+  if (demoSecret) {
+    const provided = request.headers.get("x-demo-key")?.trim() ?? "";
+    if (!provided || !constantTimeEqual(provided, demoSecret)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Missing or invalid x-demo-key header required for live demo execution.",
+        },
+        { status: 401 },
+      );
+    }
+  }
+
+  const clientIp = extractClientIp(request.headers);
+  const ipDecision = demoIpLimiter.check(clientIp);
+  if (!ipDecision.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Live demo rate limit reached (max 2 requests per 5 minutes). Retry in ${ipDecision.retryAfterSeconds}s or use Demo Replay Data.`,
+        retryAfterSeconds: ipDecision.retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(ipDecision.retryAfterSeconds) },
+      },
+    );
+  }
+
   let body: { step?: DemoStepName; state?: DemoState };
   try {
     body = (await request.json()) as { step?: DemoStepName; state?: DemoState };
@@ -340,6 +397,23 @@ export async function POST(request: Request) {
       { ok: false, error: `Invalid step. Expected one of: ${validSteps.join(", ")}` },
       { status: 400 },
     );
+  }
+
+  if (step === "full-simulation") {
+    const cooldownDecision = fullSimulationCooldown.check();
+    if (!cooldownDecision.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `A full Base Sepolia simulation ran recently. Wait ${cooldownDecision.retryAfterSeconds}s before starting another.`,
+          retryAfterSeconds: cooldownDecision.retryAfterSeconds,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(cooldownDecision.retryAfterSeconds) },
+        },
+      );
+    }
   }
 
   let relayerPk: Hex;

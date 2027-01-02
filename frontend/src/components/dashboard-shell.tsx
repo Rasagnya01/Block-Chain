@@ -18,18 +18,18 @@ import { WalletConnection } from "@/components/wallet-connection";
 import { NetworkBadge } from "@/components/ui";
 
 const navItems = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
-  { href: "/brand", label: "Brand", icon: PackageCheck },
-  { href: "/warehouse", label: "Warehouse", icon: Warehouse },
-  { href: "/buyer", label: "Buyer Scan", icon: ShoppingBag },
-  { href: "/simulator", label: "Attack Simulator", icon: ShieldAlert },
-  { href: "/arbiter", label: "Arbiter", icon: Gavel },
+  { href: "/", label: "Overview", icon: LayoutDashboard, match: ["/", "/overview"] },
+  { href: "/brand", label: "Brand", icon: PackageCheck, match: ["/brand"] },
+  { href: "/warehouse", label: "Warehouse", icon: Warehouse, match: ["/warehouse"] },
+  { href: "/buyer", label: "Buyer Scan", icon: ShoppingBag, match: ["/buyer", "/buyer-scan"] },
+  { href: "/simulator", label: "Attack Simulator", icon: ShieldAlert, match: ["/simulator", "/attack-simulator"] },
+  { href: "/arbiter", label: "Arbiter", icon: Gavel, match: ["/arbiter"] },
 ];
 
 export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const activeLabel =
-    navItems.find((item) => item.href === pathname)?.label ?? "Overview";
+    navItems.find((item) => item.match.includes(pathname))?.label ?? "Overview";
 
   return (
     <div className="min-h-screen bg-[var(--background)] text-slate-100">
@@ -55,7 +55,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           </p>
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = pathname === item.href || (item.href === "/" && pathname === "/overview");
+            const active = item.match.includes(pathname);
             return (
               <Link
                 key={item.href}
@@ -118,7 +118,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         >
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = pathname === item.href || (item.href === "/" && pathname === "/overview");
+            const active = item.match.includes(pathname);
             return (
               <Link
                 key={item.href}

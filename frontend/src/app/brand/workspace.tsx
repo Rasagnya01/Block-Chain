@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button, DemoLabel, DemoWarning, PageHeading, Panel } from "@/components/ui";
 import { ContractLookupPanel } from "@/components/contract-lookup";
+import BrandRegistrationPanel from "@/components/brand-registration-panel";
 import {
   createMerkleBatchPreview,
   type MerkleBatchPreview,
@@ -322,6 +323,8 @@ export default function BrandWorkspace() {
           </div>
         )}
       </Panel>
+
+      {batch && <BrandRegistrationPanel batch={batch} />}
 
       {sampleUnit && (
         <div className="print-only-label" aria-hidden="true">
